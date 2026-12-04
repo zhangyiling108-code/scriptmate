@@ -1,8 +1,10 @@
 ﻿# ScriptMate CLI
 
-[English](README.md) | **简体中文**
+[English](README.en.md) | **简体中文** | [仓库首页](README.md)
 
 ScriptMate 是一个面向短视频工作流的“文案驱动高质量素材匹配引擎”。
+
+也可以在浏览器里使用：运行 `scriptmate web`，或双击 `start-web.bat` / `start-web.command`，见[网页版说明](docs/web.md)。
 
 现在也可作为独立 **MCP 服务**安装，接入支持本地 stdio MCP 的 AI 客户端，无需特定 Agent 或 Skill。运行 `scriptmate setup-mcp` 完成配置、生成真实接入文件，再用 `scriptmate check-mcp` 检查连接。参见[安装与分享说明](docs/mcp.md)和[仓库首页](README.md)。
 

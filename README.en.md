@@ -1,8 +1,10 @@
 # ScriptMate CLI
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md) | [Project home (Chinese)](README.md)
 
 ScriptMate is a script-driven, high-quality material matching engine for short-video workflows.
+
+A browser workflow is included: run `scriptmate web`, or double-click `start-web.bat` / `start-web.command`, to configure keys, paste a script, review candidates and export a selection sheet. See the [web workflow guide (Chinese)](docs/web.md).
 
 ScriptMate also ships as an independent **local stdio MCP server**, with no agent-specific runtime or Skill requirement. Install with `pip install '.[mcp]'` on Python 3.10+, configure your own model/provider keys, and connect `scriptmate-mcp` to an MCP client. The CLI remains available. See the [MCP setup guide (Chinese)](docs/mcp.md) and [client configuration example](mcp-client.example.json).
 
