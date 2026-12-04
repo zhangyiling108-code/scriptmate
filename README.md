@@ -24,7 +24,7 @@ ScriptMate 提供独立的本地 MCP 服务和 CLI，适用于科普、行业分
 先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv，再执行以下命令。macOS、Linux 和 Windows PowerShell 均可使用；uv 会准备 Python 3.11 和隔离的依赖环境：
 
 ```bash
-uv tool install --python 3.11 "copy-material-matcher[mcp] @ https://github.com/zhangyiling108-code/scriptmate/releases/download/v0.2.1/copy_material_matcher-0.2.1-py3-none-any.whl"
+uv tool install --python 3.11 "copy-material-matcher[mcp] @ https://github.com/zhangyiling108-code/scriptmate/releases/download/v0.3.0/copy_material_matcher-0.3.0-py3-none-any.whl"
 ```
 
 若提示 `scriptmate` 不在 PATH，执行 `uv tool update-shell`，然后重新打开终端。

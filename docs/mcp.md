@@ -2,6 +2,8 @@
 
 ScriptMate MCP 将素材匹配引擎提供给支持 **本地 stdio MCP** 的 AI 客户端。它不依赖特定 Agent、Skill、提示词或你的电脑配置。AI 客户端发现工具后即可调用；现有 CLI 仍可单独使用。
 
+不用 AI 客户端时，安装后运行 `scriptmate web`，在浏览器里完成设置、粘贴文案、审阅和导出，见[网页版说明](https://github.com/zhangyiling108-code/scriptmate/blob/main/docs/web.md)。
+
 每位使用者需要自己的模型密钥。素材源需要的密钥也由使用者提供；默认不共享作者的账户、额度或素材库。MCP 是调用入口，文案规划和评分仍由配置中的模型执行，不会自动使用聊天客户端的模型或订阅额度。
 
 ## 安装：推荐 uv
@@ -23,7 +25,7 @@ winget install --id=astral-sh.uv -e
 从 GitHub 发布包安装固定版本：
 
 ```bash
-uv tool install --python 3.11 "copy-material-matcher[mcp] @ https://github.com/zhangyiling108-code/scriptmate/releases/download/v0.2.1/copy_material_matcher-0.2.1-py3-none-any.whl"
+uv tool install --python 3.11 "copy-material-matcher[mcp] @ https://github.com/zhangyiling108-code/scriptmate/releases/download/v0.3.0/copy_material_matcher-0.3.0-py3-none-any.whl"
 ```
 
 uv 会管理 Python 和依赖，无需手动激活虚拟环境。如果命令不在 PATH，运行 `uv tool update-shell`，重新打开终端。安装方式参照 [uv 工具说明](https://docs.astral.sh/uv/guides/tools/)。
@@ -86,7 +88,7 @@ scriptmate check-mcp
 
 ```bash
 python3.11 -m venv .venv
-.venv/bin/python -m pip install './copy_material_matcher-0.2.1-py3-none-any.whl[mcp]'
+.venv/bin/python -m pip install './copy_material_matcher-0.3.0-py3-none-any.whl[mcp]'
 .venv/bin/scriptmate setup-mcp
 .venv/bin/scriptmate-mcp --help
 ```
@@ -98,7 +100,7 @@ Windows 使用 `py -3.11 -m venv .venv`，然后把上述命令中的 `.venv/bin
 ```bash
 git clone https://github.com/zhangyiling108-code/scriptmate.git
 cd scriptmate
-git checkout v0.2.1
+git checkout v0.3.0
 python3.11 -m venv .venv
 .venv/bin/python -m pip install '.[mcp]'
 .venv/bin/scriptmate setup-mcp
