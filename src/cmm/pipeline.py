@@ -18,7 +18,7 @@ from cmm.library import LocalLibraryMatcher, default_index_path, scan_library
 from cmm.models import AnalysisResult, MatchInput, MatchResult, MatchSummary, MaterialCandidate, SearchResult, SegmentMatch
 from cmm.outputs import write_match_outputs
 from cmm.ranker import Ranker
-from cmm.scorer import PrefilteredScorer, SemanticScorer
+from cmm.scorer import SemanticScorer, build_scorer  # noqa: F401  (SemanticScorer kept for patching)
 
 
 async def analyze_script(text: str, settings: Settings, cache: FileCache, aspect: str = "9:16") -> AnalysisResult:
@@ -108,20 +108,9 @@ async def match_script(
         generic_dir=str(Path(data_dir) / "generic_footage"),
     )
     stock_search = StockSearchService(settings.sources, effective_matching, fallback_manager, cache)
-    scorer = SemanticScorer(
-        settings.judge_model,
-        cache,
-        allow_fallback=settings.downgrade.judge_fallback,
-        allow_vision=settings.judge.vision,
-        concurrency=settings.judge.concurrency,
-        cache_ttl_seconds=settings.judge.cache_ttl_seconds,
-    )
-    if settings.prefilter_model:
-        scorer = PrefilteredScorer(
-            SemanticScorer(settings.prefilter_model, cache, concurrency=settings.judge.concurrency,
-                           cache_ttl_seconds=settings.judge.cache_ttl_seconds),
-            scorer, limit=max(settings.judge.prefilter_limit, requested_results),
-        )
+    run_settings = settings.model_copy(deep=True)
+    run_settings.matching.top_results = max(run_settings.matching.top_results, requested_results)
+    scorer = build_scorer(run_settings, cache)
     chart_renderer = ChartRenderer(settings.cards, settings.generation)
     ranker = Ranker()
 
@@ -158,10 +147,7 @@ async def match_script(
         if segment.visual_type in {"stock_video", "stock_image"}:
             raw_candidates = await stock_search.search(segment)
             scored_candidates = await scorer.score_candidates(segment, raw_candidates)
-            strong_candidates = [item for item in scored_candidates if item.relevance_score >= settings.matching.min_score]
-            if segment.scene_type == "infographic":
-                infographic_threshold = max(effective_matching.strong_score, 0.82)
-                strong_candidates = [item for item in strong_candidates if item.relevance_score >= infographic_threshold]
+            strong_candidates = [item for item in scored_candidates if _passes_score_gate(segment, item, effective_matching)]
             if strong_candidates:
                 segment_candidates.extend(strong_candidates)
             supplemental_candidates = [item for item in scored_candidates if item.id not in {candidate.id for candidate in segment_candidates}]
@@ -316,7 +302,7 @@ async def _fallback_candidates(segment, stock_search, scorer) -> List[MaterialCa
         mapped_segment = segment.model_copy(update={"search_queries": mapped_queries})
         raw_candidates = await stock_search.search(mapped_segment)
         scored_candidates = await scorer.score_candidates(segment, raw_candidates)
-        filtered = [item for item in scored_candidates if item.relevance_score >= 0.55]
+        filtered = [item for item in scored_candidates if _passes_score_gate(segment.model_copy(update={"scene_type": "b_roll"}), item, stock_search.matching)]
         if filtered:
             for item in filtered:
                 item.provider_meta["fallback_stage"] = "mapping"
@@ -381,8 +367,21 @@ def _is_candidate_acceptable(segment, candidate: Optional[MaterialCandidate], ma
     if candidate.source_type == "data_card":
         return settings.downgrade.generated_fallback
     if settings.judge.require_visual_evidence or settings.judge_model.provider.lower() == "typesafe":
-        if candidate.quality_signals.get("evidence_scope") != "image":
+        if candidate.quality_signals.get("evidence_scope") not in VISUAL_EVIDENCE_SCOPES:
             return False
+    return _passes_score_gate(segment, candidate, matching)
+
+
+# A still image, or frames sampled across a clip; a single video cover is not enough.
+VISUAL_EVIDENCE_SCOPES = {"image", "video_frames"}
+
+
+def _passes_score_gate(segment, candidate: MaterialCandidate, matching) -> bool:
+    signals = candidate.quality_signals
+    if signals.get("rating_source") == "ssr" and signals.get("p_usable") is not None:
+        # Distribution-scored candidates are gated on the probability of a 4-5 rating.
+        needed = matching.infographic_usable_probability if segment.scene_type == "infographic" else matching.min_usable_probability
+        return float(signals["p_usable"]) >= needed
     threshold = matching.min_score
     if segment.scene_type == "infographic":
         threshold = max(matching.strong_score, 0.82)

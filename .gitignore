@@ -25,3 +25,5 @@ mcp-client*.json
 mcp-codex*.toml
 *.toml.*.bak
 *.toml.*.tmp
+scriptmate-web-output/
+config.toml.bak

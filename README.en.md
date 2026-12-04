@@ -43,6 +43,8 @@ Each run produces a material package such as:
 
 ## Quick Start
 
+Prefer a browser? Double-click `start-web.bat` (Windows) or `start-web.command` (macOS) to set up keys, paste a script and review materials in three steps; see [web workflow](docs/web.md) (Chinese). With ScriptMate installed, run `.venv/bin/scriptmate web`.
+
 ```bash
 bash scripts/bootstrap.sh
 source .venv/bin/activate
@@ -65,6 +67,8 @@ For predictable shared setup, prefer `.venv/bin/scriptmate` or activate the virt
 .venv/bin/scriptmate match --file sample.txt -o ./output --aspect 9:16 --library-root ./materials --library-meta ./materials.csv
 .venv/bin/scriptmate library-index --root ./materials --metadata ./materials.csv --output ./materials/index.json
 .venv/bin/scriptmate search "economic growth" --top 5 --source all --aspect 16:9 --resolution 4K
+.venv/bin/scriptmate web
+.venv/bin/scriptmate eval --root scriptmate-web-output
 ```
 
 ## Local Library and Review Page
@@ -95,7 +99,8 @@ Key configuration sections:
   - For image review, configure a vision-capable model such as `deepseek-flash` with `supports_vision=true` and `[judge].vision=true`.
 - `[prefilter_model]`: optional metadata prefilter. TypeSafe JEV ranks titles, descriptions and tags; the final visual score is independent. Use [config.typesafe.example.toml](config.typesafe.example.toml) with `TYPESAFE_API_KEY` and `DEEPSEEK_API_KEY`; [setup and limitations](docs/open-media.md#typesafe-jev).
 - `[judge]`: optional judge behavior; `vision = true` sends thumbnails to a vision-capable judge and usually uses more tokens
-  - `require_visual_evidence=true` restricts automatic primary selection to observed images. Video thumbnails require manual full-clip review.
+  - `require_visual_evidence=true` restricts automatic primary selection to observed images. With `ffmpeg` installed, videos are judged from frames sampled across their preview clip; otherwise only the cover is seen. Full clips still need manual review.
+  - `scoring = "auto" | "ssr" | "direct"`: SSR has the judge write a verdict first and maps it to a 1–5 rating distribution; it needs `[embedding_model]` (Alibaba Cloud Model Studio `text-embedding-v4` recommended). See the [configuration guide](docs/config.md).
 - `[sources]`: enabled providers such as `pexels`, `pixabay`, `coverr`, and `nasa`
 - `[[sources.extra]]`: domestic, paid, or future libraries declared for routing and extension
 - `[library]`: optional local material library root and metadata file; can also be overridden with `--library-root` and `--library-meta`
@@ -121,6 +126,7 @@ The matching logic emphasizes:
 - [Changelog (Chinese)](CHANGELOG.md)
 - [Chinese overview](README.zh-CN.md)
 - [Usage guide](docs/usage.md)
+- [Web workflow](docs/web.md)
 - [Configuration guide](docs/config.md)
 - [Deployment guide](docs/deployment.md)
 - [Open media and vision judging](docs/open-media.md)

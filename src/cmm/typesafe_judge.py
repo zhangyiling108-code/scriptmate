@@ -10,6 +10,7 @@ import math
 
 from cmm.config import ModelSettings
 from cmm.models import MaterialCandidate, Segment
+from cmm.ssr import summarize
 from cmm.utils.http import build_async_client
 from cmm.utils.retry import with_retry
 
@@ -96,9 +97,13 @@ async def request_typesafe_scores(settings: ModelSettings, segment: Segment, can
         expected_score = sum(int(level) * probability for level, probability in probabilities.items())
         if abs(expected_score - score) > 0.05:
             raise ValueError("Typesafe score disagrees with its probability distribution")
+        # Keep the whole distribution, not only its mean (levels 0..4 map to 1..5).
+        rating = summarize([probabilities[str(level)] for level in range(len(CRITERIA))])
         results.append({
             "id": candidate.id,
             "score": score / maximum,
+            "rating": rating.as_dict(),
+            "rating_source": "typesafe",
             "score_method": "typesafe_jev_metadata",
             "reason": "TypeSafe JEV metadata assessment: {0:.2f}/{1}; confidence {2:.2f}. Visual content has not been verified.".format(score, maximum, confidence),
             "judge_details": {

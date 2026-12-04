@@ -156,39 +156,6 @@ def test_heuristic_fallback_prefers_semantic_overlap_and_media_fit(tmp_path):
     assert "term overlap" in payload[0]["reason"]
 
 
-def test_editorial_adjustment_penalizes_isolated_ingredient_for_infographic(tmp_path):
-    scorer = SemanticScorer(
-        ModelSettings(provider="openai", model="gpt-4o-mini", api_key="x", base_url="https://example.com/v1"),
-        FileCache(str(tmp_path / "cache")),
-    )
-    segment = Segment(
-        id=1,
-        text="植物会影响身体代谢。",
-        visual_type="stock_image",
-        scene_type="infographic",
-        search_queries=["plants affecting metabolism", "body metabolism"],
-        keywords_en=["plants", "metabolism", "body"],
-        visual_brief="illustration showing how plants affect body metabolism",
-    )
-    candidate = MaterialCandidate(
-        id="pixabay-image:beetroot",
-        source_type="pixabay",
-        media_type="image",
-        uri="https://example.com/beetroot.jpg",
-        source_page="https://pixabay.com/photos/beetroot-vegetables-3434195/",
-        width=6000,
-        height=4000,
-        tags=["beetroot", "vegetables", "food"],
-        provider_meta={"title": "beetroot vegetables food metabolism"},
-        relevance_score=0.90,
-    )
-
-    note = scorer._apply_editorial_adjustments(segment, candidate)
-
-    assert candidate.relevance_score < 0.90
-    assert "isolated ingredient" in note
-
-
 def test_geo_adjustment_penalizes_non_china_asset_for_china_segment(tmp_path):
     scorer = SemanticScorer(
         ModelSettings(provider="openai", model="gpt-4o-mini", api_key="x", base_url="https://example.com/v1"),

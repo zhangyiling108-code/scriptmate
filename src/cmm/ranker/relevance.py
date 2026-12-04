@@ -61,7 +61,11 @@ class Ranker:
 
     def _sort_key(self, item: MaterialCandidate):
         local_bonus = 0.08 if item.source_type == "local" else 0.0
-        exact_bonus = 0.08 if item.match_level == "exact" else 0.03 if item.match_level == "approx" else 0.0
+        # match_level is derived from relevance_score, so it is not added again here.
+        # A distribution-scored candidate gets a small edge when its rating is consistent.
+        confidence = item.quality_signals.get("score_confidence")
+        confidence_bonus = 0.03 * float(confidence) if isinstance(confidence, (int, float)) else 0.0
+        review_penalty = -0.04 if item.quality_signals.get("needs_review") else 0.0
         resolution_bonus = 0.06 * float(item.quality_signals.get("resolution_fit", 0.0) or 0.0)
         duration_bonus = 0.04 * float(item.quality_signals.get("duration_fit", 0.0) or 0.0)
         size_bonus = 0.0
@@ -69,7 +73,7 @@ class Ranker:
             megapixels = (item.width * item.height) / 1_000_000
             size_bonus = min(0.02, megapixels / 200.0)
         duration_penalty = -0.03 if item.duration and not 3 <= item.duration <= 30 else 0.0
-        return (item.relevance_score * 1.35) + local_bonus + exact_bonus + resolution_bonus + duration_bonus + size_bonus + duration_penalty
+        return (item.relevance_score * 1.35) + local_bonus + confidence_bonus + review_penalty + resolution_bonus + duration_bonus + size_bonus + duration_penalty
 
     def _choose_primary(
         self,

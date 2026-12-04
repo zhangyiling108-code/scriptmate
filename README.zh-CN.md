@@ -43,6 +43,8 @@ ScriptMate 是一个面向短视频工作流的“文案驱动高质量素材匹
 
 ## 快速开始
 
+不想用命令行时，双击 `start-web.bat`（Windows）或 `start-web.command`（macOS），在浏览器里完成设置、粘贴文案和审阅，见[网页版说明](docs/web.md)。已安装时也可以运行 `.venv/bin/scriptmate web`。
+
 ```bash
 bash scripts/bootstrap.sh
 source .venv/bin/activate
@@ -65,6 +67,8 @@ source .venv/bin/activate
 .venv/bin/scriptmate match --file sample.txt -o ./output --aspect 9:16 --library-root ./materials --library-meta ./materials.csv
 .venv/bin/scriptmate library-index --root ./materials --metadata ./materials.csv --output ./materials/index.json
 .venv/bin/scriptmate search "economic growth" --top 5 --source all --aspect 16:9 --resolution 4K
+.venv/bin/scriptmate web
+.venv/bin/scriptmate eval --root scriptmate-web-output
 ```
 
 ## 本地素材库与审核页
@@ -95,7 +99,8 @@ city/shanghai.mp4,上海城市天际线,中国城市经济与现代化镜头,chi
   - 视觉核验可用 `deepseek-flash`，明确设置 `supports_vision=true` 并启用 `[judge].vision`；未读取画面的候选不会标为可直接使用。
 - `[prefilter_model]`：可选的文本预筛模型。TypeSafe JEV 只按标题、描述和标签排序，最终画面分由视觉模型给出；使用 [config.typesafe.example.toml](config.typesafe.example.toml)，参见[接入说明与限制](docs/open-media.md#typesafe-jev)。
 - `[judge]`：可选评分行为；`vision = true` 会把缩略图发给支持视觉的 judge 模型，通常会消耗更多 token
-  - `require_visual_evidence=true`：仅实际读取图片的候选可自动选为主选。视频目前只核对封面，完整片段保留人工复核。
+  - `require_visual_evidence=true`：仅实际读取图片的候选可自动选为主选。安装 `ffmpeg` 后视频按预览片段抽帧核对，否则只看封面；完整片段保留人工复核。
+  - `scoring = "auto" | "ssr" | "direct"`：SSR 让评审先写结论再映射成 1–5 档分布，需要 `[embedding_model]`（推荐阿里云百炼 `text-embedding-v4`），见[配置说明](docs/config.md)。
 - `[sources]`：当前内置自动搜索源，例如 `pexels`、`pixabay`、`coverr`、`nasa`
 - `[[sources.extra]]`：用于声明国内素材库、付费素材库或未来扩展源
 - `[library]`：可配置本地素材库根目录和 metadata 文件；也可通过 `--library-root`、`--library-meta` 临时覆盖
@@ -126,6 +131,7 @@ ScriptMate 更适合：
 - [更新说明](CHANGELOG.md)
 - [英文说明](README.md)
 - [使用说明](docs/usage.md)
+- [网页版说明](docs/web.md)
 - [配置说明](docs/config.md)
 - [部署说明](docs/deployment.md)
 - [开放素材库与视觉评分](docs/open-media.md)

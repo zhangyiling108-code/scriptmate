@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ScriptMate 素材匹配</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/new"><span class="brand-mark">S</span>ScriptMate</a>
+    <nav class="steps" aria-label="工作流">
+      <a href="#/settings" data-nav="settings"><span class="num">1</span>设置</a>
+      <a href="#/new" data-nav="new"><span class="num">2</span>文案</a>
+      <a href="#/review" data-nav="review"><span class="num">3</span>审阅</a>
+    </nav>
+    <nav class="aux">
+      <a href="#/history" data-nav="history">历史</a>
+      <a href="#/calibration" data-nav="calibration">评分校准</a>
+    </nav>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+  <main id="view" aria-live="polite"></main>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

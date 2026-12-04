@@ -35,6 +35,23 @@ class ModelSettings(BaseModel):
         return self
 
 
+class EmbeddingSettings(BaseModel):
+    """OpenAI-compatible /embeddings endpoint used to map judge statements to rating distributions."""
+
+    provider: str = "openai_compatible"
+    model: str = ""
+    api_key: str = ""
+    base_url: str = ""
+    timeout_seconds: float = 30.0
+    max_retries: int = 1
+    # Some providers (e.g. DashScope compatible mode) accept at most 10 inputs per call.
+    batch_size: int = Field(default=10, ge=1, le=256)
+
+    def configured(self) -> bool:
+        # Local servers such as Ollama do not need a key.
+        return bool(self.model.strip() and self.base_url.strip())
+
+
 def model_supports_image_input(settings: ModelSettings) -> bool:
     """Apply the same configured capability inference to scoring and diagnostics."""
     if settings.provider.lower() == "typesafe":
@@ -95,6 +112,10 @@ class MatchingSettings(BaseModel):
     provider_concurrency: int = Field(default=2, ge=1, le=8)
     search_timeout_seconds: float = Field(default=90.0, gt=0)
     search_cache_ttl_seconds: float = Field(default=86400.0, ge=0)
+    # Gates for distribution-scored (SSR) candidates: the probability that the
+    # material rates 4 or 5 on the 5-level rubric ("top-2-box").
+    min_usable_probability: float = Field(default=0.5, ge=0, le=1)
+    infographic_usable_probability: float = Field(default=0.6, ge=0, le=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -147,8 +168,20 @@ class JudgeSettings(BaseModel):
     vision: bool = False
     require_visual_evidence: bool = False
     prefilter_limit: int = Field(default=12, ge=3, le=100)
-    concurrency: int = Field(default=2, ge=1, le=16)
+    concurrency: int = Field(default=4, ge=1, le=16)
     cache_ttl_seconds: float = Field(default=604800.0, ge=0)
+    # auto: semantic-similarity rating when [embedding_model] is configured, else direct scores.
+    scoring: Literal["auto", "ssr", "direct"] = "auto"
+    ssr_temperature: float = Field(default=1.0, gt=0, le=10)
+    ssr_epsilon: float = Field(default=0.0, ge=0, le=1)
+    # Rating spread (std. dev. in rubric levels) above which a candidate is flagged for manual review.
+    review_spread: float = Field(default=1.25, gt=0, le=2)
+    # None: score each candidate in its own request under SSR, batch otherwise.
+    independent: Optional[bool] = None
+    # With a vision judge, sample frames from video previews instead of reading only the cover.
+    video_frames: bool = True
+    video_frame_count: int = Field(default=4, ge=2, le=9)
+    video_preview_max_mb: float = Field(default=25.0, gt=0, le=200)
 
 
 class DowngradeSettings(BaseModel):
@@ -168,6 +201,7 @@ class Settings(BaseSettings):
     planner_model: ModelSettings = ModelSettings()
     judge_model: ModelSettings = ModelSettings()
     prefilter_model: Optional[ModelSettings] = None
+    embedding_model: Optional[EmbeddingSettings] = None
     sources: SourcesSettings = SourcesSettings()
     matching: MatchingSettings = MatchingSettings()
     generation: GenerationSettings = GenerationSettings()
@@ -202,6 +236,7 @@ class Settings(BaseSettings):
             ),
             "judge_model": _load_judge_model(data.get("judge_model", legacy_llm)),
             "prefilter_model": _load_prefilter_model(data.get("prefilter_model")),
+            "embedding_model": _load_embedding_model(data.get("embedding_model")),
             "sources": {
                 "enabled": data.get("sources", {}).get("enabled", ["pexels", "pixabay"]),
                 "pexels": _merge_env_overrides(
@@ -257,6 +292,7 @@ class Settings(BaseSettings):
                 {
                     "vision": "SCRIPTMATE_JUDGE_VISION",
                     "require_visual_evidence": "SCRIPTMATE_REQUIRE_VISUAL_EVIDENCE",
+                    "scoring": "SCRIPTMATE_JUDGE_SCORING",
                 },
             ),
             "downgrade": _merge_env_overrides(
@@ -314,6 +350,39 @@ def _load_prefilter_model(payload):
         "timeout_seconds": "PREFILTER_MODEL_TIMEOUT_SECONDS",
         "max_retries": "PREFILTER_MODEL_MAX_RETRIES",
     })
+
+
+def _load_embedding_model(payload):
+    import os
+
+    if payload is None and not any(os.getenv(name) for name in ("EMBEDDING_MODEL_NAME", "EMBEDDING_MODEL_BASE_URL")):
+        return None
+    merged = _merge_env_overrides(payload or {}, {
+        "provider": "EMBEDDING_MODEL_PROVIDER",
+        "model": "EMBEDDING_MODEL_NAME",
+        "api_key": "EMBEDDING_MODEL_API_KEY",
+        "base_url": "EMBEDDING_MODEL_BASE_URL",
+        "timeout_seconds": "EMBEDDING_MODEL_TIMEOUT_SECONDS",
+        "max_retries": "EMBEDDING_MODEL_MAX_RETRIES",
+    })
+    # Only DashScope endpoints may borrow DASHSCOPE_API_KEY; never send it elsewhere.
+    if not merged.get("api_key") and "dashscope" in str(merged.get("base_url", "")).lower() and os.getenv("DASHSCOPE_API_KEY"):
+        merged["api_key"] = os.getenv("DASHSCOPE_API_KEY")
+    return merged
+
+
+def scoring_mode(settings: "Settings") -> str:
+    """Resolve the final judge's scoring mode: typesafe, ssr or direct."""
+    if settings.judge_model.provider.lower() == "typesafe":
+        return "typesafe"
+    configured = settings.embedding_model is not None and settings.embedding_model.configured()
+    if settings.judge.scoring == "ssr":
+        if not configured:
+            raise ValueError("SSR scoring requires [embedding_model] with model and base_url.")
+        return "ssr"
+    if settings.judge.scoring == "direct":
+        return "direct"
+    return "ssr" if configured else "direct"
 
 
 def _merge_env_overrides(payload, env_map):

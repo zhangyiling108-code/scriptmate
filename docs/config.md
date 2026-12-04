@@ -23,6 +23,21 @@ ScriptMate CLI reads `config.toml` from the project root, or a custom file passe
   - Vision judging sends candidate thumbnails to the model and can improve visual accuracy, but it usually consumes more tokens
   - `require_visual_evidence=true` permits only observed images to become automatic primaries; metadata and video covers remain for manual review
   - `prefilter_limit=12` bounds each prefilter shortlist, while retaining at least the requested candidate count
+  - `scoring = "auto" | "ssr" | "direct"` chooses how the final judge scores. `auto` (default) uses SSR when `[embedding_model]` is configured, otherwise direct scores. `ssr` without an embedding model is a configuration error.
+  - SSR (semantic-similarity rating, after [arXiv:2510.08338](https://arxiv.org/abs/2510.08338)): the judge writes a one-sentence Chinese verdict (`fit_statement`) before its own 1–5 rating; the verdict is embedded and compared with five sets of five reference sentences, giving a probability over levels 1–5. The candidate score is `(E − 1) / 4`; `p_usable = P(4) + P(5)` drives the primary gate.
+  - `ssr_temperature = 1.0` sharpens (<1) or flattens (>1) the distribution; `ssr_epsilon = 0.0` keeps a small mass on the least similar level
+  - `review_spread = 1.25`: candidates whose rating spread (standard deviation in levels) reaches this value are marked `needs_review`
+  - `independent`: omitted means one candidate per request under SSR and four per request for direct scores; `true` / `false` forces one / four
+  - `concurrency = 4` parallel judge requests
+  - `video_frames = true`, `video_frame_count = 4`, `video_preview_max_mb = 25`: with `vision = true` and `ffmpeg` on PATH, videos are judged from frames sampled across their preview clip (provider preview, local file or `.mp4` link) and tiled into one image; failures fall back to the cover
+  - `SCRIPTMATE_JUDGE_SCORING` overrides `scoring`
+
+- `[embedding_model]` (optional; enables SSR)
+  - OpenAI-compatible `/embeddings` endpoint: `model`, `base_url`, `api_key`, plus `timeout_seconds`, `max_retries`, `batch_size`
+  - Recommended: Alibaba Cloud Model Studio (百炼) `text-embedding-v4`, `base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"`, `batch_size = 10`. `DASHSCOPE_API_KEY` is used when `api_key` is empty and the `base_url` is a DashScope address; it is never sent to other hosts.
+  - Alternatives: SiliconFlow `BAAI/bge-m3`, OpenAI `text-embedding-3-small`, or a local Ollama `bge-m3` (`http://localhost:11434/v1`, no key)
+  - `EMBEDDING_MODEL_NAME`, `EMBEDDING_MODEL_BASE_URL`, `EMBEDDING_MODEL_API_KEY` override the section
+  - Embeddings are cached per text; changing the model, anchors, temperature or epsilon re-scores candidates
 
 - `[sources.pexels]`
   - `api_key` for Pexels search
@@ -47,6 +62,7 @@ ScriptMate CLI reads `config.toml` from the project root, or a custom file passe
   - Thresholds and quality filters
   - Also controls raw provider search depth via `search_pool_size`
   - `target_aspect` records the default material aspect, while `match --aspect` and `search --aspect` require users to choose the actual run aspect
+  - `min_score` / `strong_score` gate direct scores. SSR-scored candidates are gated on `min_usable_probability = 0.5` (`infographic_usable_probability = 0.6` for infographic segments) instead.
 
 - `[generation]`
   - Chart fallback settings
@@ -84,3 +100,4 @@ ScriptMate CLI reads `config.toml` from the project root, or a custom file passe
 - Declared extra sources will be available as per-segment search links in output packages once enabled in config.
 - Use `scriptmate init --config config.toml` to generate a shareable config interactively.
 - Use `scriptmate doctor --config config.toml` to verify Python, config, keys, and matching defaults after setup.
+- `scriptmate web` edits the same file from a settings page; see [web workflow](web.md).

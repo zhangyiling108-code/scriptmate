@@ -532,6 +532,31 @@ def search(
     typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+@app.command("eval")
+def evaluate_feedback(
+    root: Path = typer.Option(Path("scriptmate-web-output"), "--root", help="Folder of material packages that carry feedback.json from the web review page."),
+):
+    """Compare model scores with your 1-5 ratings and primary choices (Spearman, KS similarity, NDCG@3, top-1)."""
+    from cmm.evaluation import evaluate_root
+
+    typer.echo(json.dumps(evaluate_root(root), ensure_ascii=False, indent=2))
+
+
+@app.command("web")
+def web(
+    config_file: Path = typer.Option(Path("config.toml"), "--config", help="Config file the settings page reads and writes."),
+    output_root: Path = typer.Option(Path("scriptmate-web-output"), "--output-root", help="Folder for material packages and review feedback."),
+    host: str = typer.Option("127.0.0.1", "--host", help="Address to listen on. Keep 127.0.0.1 unless you add --token."),
+    port: int = typer.Option(8790, "--port", help="Port; the next free port is used when it is taken."),
+    token: str = typer.Option("", "--token", envvar="SCRIPTMATE_WEB_TOKEN", help="Access token required by every API call; set it when listening beyond this computer."),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Do not open a browser window."),
+):
+    """Open the ScriptMate web workflow: settings, script, review, history and score calibration."""
+    from cmm.web.server import serve
+
+    serve(config_file, output_root, host=host, port=port, token=token, open_browser=not no_browser)
+
+
 from cmm.mcp_setup import check_mcp, setup_mcp
 
 app.command("setup-mcp")(setup_mcp)

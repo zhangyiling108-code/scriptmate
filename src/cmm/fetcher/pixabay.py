@@ -68,7 +68,8 @@ class PixabayProvider(BaseStockProvider):
                         "duration_fit": _duration_fit(segment.duration_hint, duration),
                         "resolution_fit": resolution_fit,
                     },
-                    provider_meta={"query": query, "user": item.get("user", ""), "kind": "video", "title": item.get("tags", "")},
+                    provider_meta={"query": query, "user": item.get("user", ""), "kind": "video", "title": item.get("tags", ""),
+                                   "preview_video_url": (videos.get("tiny") or {}).get("url") or (videos.get("small") or {}).get("url") or ""},
                 )
             )
         return sorted(

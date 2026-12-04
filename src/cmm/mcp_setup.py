@@ -93,10 +93,12 @@ def _render(settings: Settings) -> str:
         "sources.pixabay": settings.sources.pixabay.model_dump(),
         "sources.nasa": settings.sources.nasa.model_dump(),
         "sources.commons": settings.sources.commons.model_dump(),
-        "judge": settings.judge.model_dump(),
+        "judge": settings.judge.model_dump(exclude_none=True),
         "generation": {"charts": False, "ai_images": False},
         "library": {"root": "", "metadata": ""},
     }
+    if settings.embedding_model is not None:
+        sections["embedding_model"] = settings.embedding_model.model_dump(exclude_none=True)
     lines = ["# ScriptMate MCP 私有配置；不要提交或分享此文件。", ""]
     for section, values in sections.items():
         lines.append("[{}]".format(section))
