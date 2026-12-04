@@ -11,7 +11,6 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import click
 import typer
 
 from cmm.config import JudgeSettings, ModelSettings, Settings, SourcesSettings, model_supports_image_input
@@ -106,9 +105,18 @@ def _render(settings: Settings) -> str:
     return "\n".join(lines)
 
 
+def _choose(text: str, choices: tuple[str, ...], default: str) -> str:
+    # Plain prompt plus our own check: Typer releases that vendor Click reject click.Choice as a prompt type.
+    while True:
+        value = typer.prompt("{} ({})".format(text, "/".join(choices)), default=default).strip()
+        if value in choices:
+            return value
+        typer.echo("请输入 {} 之一。".format(" / ".join(choices)))
+
+
 def _model(label: str, default: ModelSettings | None = None) -> ModelSettings:
     typer.echo("\n{}：1) DeepSeek  2) 其他 OpenAI 兼容服务".format(label))
-    choice = typer.prompt("服务类型", default="1", type=click.Choice(["1", "2"]))
+    choice = _choose("服务类型", ("1", "2"), default="1")
     if choice == "1":
         provider, endpoint, model = "deepseek", "https://api.deepseek.com", "deepseek-flash"
     else:
@@ -157,7 +165,7 @@ def _setup_mcp(config: Path, output_root: Path, non_interactive: bool, search_on
         if not non_interactive:
             if not search_only:
                 typer.echo("\n1) 完整文案匹配（需要自己的模型 API 额度）  2) 仅搜索公开素材（无需模型密钥）")
-                search_only = typer.prompt("使用方式", default="1", type=click.Choice(["1", "2"])) == "2"
+                search_only = _choose("使用方式", ("1", "2"), default="1") == "2"
             if not search_only:
                 settings.planner_model = _model("第 1 步 / 规划模型")
                 if typer.confirm("评分复用上述 API 服务、模型与密钥？", default=True):
@@ -215,7 +223,7 @@ def setup_mcp(
     """引导配置模型/素材源，生成通用 JSON 与 Codex TOML 接入文件。"""
     try:
         _setup_mcp(config, output_root, non_interactive, search_only, reconfigure)
-    except (click.ClickException, click.Abort, typer.Exit):
+    except (typer.BadParameter, typer.Abort, typer.Exit):
         raise
     except Exception as exc:
         # Never render Pydantic input values or exception locals containing API keys.
