@@ -279,6 +279,12 @@ def _score_detail_line(candidate) -> str:
     if method:
         parts.append("method={0}".format(method))
     parts.append("evidence={0}".format(candidate.quality_signals.get("evidence_scope", "metadata")))
+    if candidate.quality_signals.get("p_usable") is not None:
+        parts.append("p_usable={0:.0%}".format(float(candidate.quality_signals["p_usable"])))
+    if candidate.quality_signals.get("needs_review"):
+        parts.append("needs_review")
+    if candidate.quality_signals.get("fit_statement"):
+        parts.append("verdict={0}".format(candidate.quality_signals["fit_statement"]))
     if candidate.quality_signals.get("metadata_score") is not None:
         parts.append("metadata_prefilter={0}".format(candidate.quality_signals["metadata_score"]))
     observation = candidate.quality_signals.get("visual_observation")

@@ -123,8 +123,23 @@ def _candidate_html(candidate: Dict, title: str, output_dir: str) -> str:
     judge = candidate.get("judge_details") or {}
     metadata_judge = candidate.get("metadata_judge_details") or {}
     scope = candidate.get("evidence_scope", "metadata")
-    scope_label = {"image": "已读取图片，模型辅助核验", "video_thumbnail": "只读取视频封面，完整片段待人工核对",
+    scope_label = {"image": "已读取图片，模型辅助核验", "video_frames": "已抽取视频多帧，模型辅助核验",
+                   "video_thumbnail": "只读取视频封面，完整片段待人工核对",
                    "metadata": "仅依据标题与描述，画面待核对"}.get(scope, "画面待核对")
+    rating_html = ""
+    distribution = candidate.get("score_distribution")
+    if distribution:
+        rating_html = '<dt>评分分布 1–5</dt><dd>{0}</dd><dt>可直接使用概率</dt><dd>{1}</dd><dt>评分一致性</dt><dd>{2}{3}</dd>'.format(
+            _escape(" / ".join("{0:.0%}".format(value) for value in distribution)),
+            _escape("{0:.0%}".format(candidate.get("p_usable") or 0)),
+            _escape(_fmt(candidate.get("score_confidence"))),
+            "（建议人工复核）" if candidate.get("needs_review") else "",
+        )
+    if candidate.get("fit_statement"):
+        rating_html += '<dt>评审结论</dt><dd>{0}</dd>'.format(_escape(str(candidate["fit_statement"])))
+    for key, label in (("missing_concepts", "缺少"), ("conflicts", "冲突")):
+        if candidate.get(key):
+            rating_html += '<dt>{0}</dt><dd>{1}</dd>'.format(label, _escape("；".join(str(item) for item in candidate[key])))
     judge_html = ""
     if judge:
         judge_html = '<dt>判断模型</dt><dd>{0}</dd><dt>模型置信度</dt><dd>{1}</dd>'.format(
@@ -139,6 +154,7 @@ def _candidate_html(candidate: Dict, title: str, output_dir: str) -> str:
   {preview}
   <dl>
     <dt>分数</dt><dd>{score}</dd>
+    {rating_html}
     <dt>评分方法</dt><dd>{method}</dd>
     <dt>核验范围</dt><dd>{scope}</dd>
     <dt>画面分</dt><dd>{visual_score}</dd>
@@ -169,6 +185,7 @@ def _candidate_html(candidate: Dict, title: str, output_dir: str) -> str:
         observation=_escape(str(candidate.get("visual_observation", ""))),
         visual_error=_escape(str(candidate.get("visual_input_error", ""))),
         judge_html=judge_html,
+        rating_html=rating_html,
         breakdown=_escape(_format_breakdown(candidate.get("score_breakdown") or {})),
         resolution=_escape(str(candidate.get("resolution", ""))),
         orientation=_escape(str(candidate.get("orientation", ""))),

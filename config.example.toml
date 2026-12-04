@@ -133,5 +133,19 @@ base_url = "http://127.0.0.1:8765"
 # Sending candidate thumbnails to a vision-capable judge can improve visual accuracy,
 # but it usually consumes more tokens. Keep disabled unless you intentionally choose a vision model.
 vision = false
-concurrency = 2
+concurrency = 4
 cache_ttl_seconds = 604800
+# "auto" uses SSR (semantic-similarity rating) when [embedding_model] below is filled in, else direct scores.
+scoring = "auto"
+# With vision = true and ffmpeg installed, videos are judged from frames sampled across their preview clip.
+video_frames = true
+video_frame_count = 4
+
+# Optional: enables SSR scoring. Alibaba Cloud Model Studio (百炼) text-embedding-v4 is recommended;
+# DASHSCOPE_API_KEY is used when api_key is empty. See docs/config.md for other providers.
+# [embedding_model]
+# provider = "openai_compatible"
+# model = "text-embedding-v4"
+# base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+# api_key = ""
+# batch_size = 10

@@ -148,15 +148,27 @@ def use_status(item: SegmentMatch) -> str:
         return "prefer_explainer"
     if chosen.source_type == "text_card":
         return "review"
-    if chosen.quality_signals.get("evidence_scope", "metadata") != "image":
+    if chosen.quality_signals.get("evidence_scope", "metadata") not in {"image", "video_frames"}:
         return "review"
-    if item.fallback_used or chosen.match_level == "generic":
+    if item.fallback_used or chosen.match_level == "generic" or chosen.quality_signals.get("needs_review"):
         return "review"
-    if chosen.relevance_score >= 0.85:
+    tier = _score_tier(chosen)
+    if tier == "high":
         return "ready"
-    if chosen.relevance_score >= 0.7:
+    if tier == "medium":
         return "usable"
     return "review"
+
+
+def _score_tier(chosen: MaterialCandidate) -> str:
+    # Distribution-scored candidates already carry a calibrated level.
+    if chosen.quality_signals.get("rating_source") == "ssr":
+        return {"exact": "high", "approx": "medium"}.get(chosen.match_level, "low")
+    if chosen.relevance_score >= 0.85:
+        return "high"
+    if chosen.relevance_score >= 0.7:
+        return "medium"
+    return "low"
 
 
 def confidence_band(item: SegmentMatch) -> str:
@@ -168,11 +180,7 @@ def confidence_band(item: SegmentMatch) -> str:
         return "low"
     if chosen.source_type in {"data_card", "text_card"}:
         return "high"
-    if chosen.relevance_score >= 0.85:
-        return "high"
-    if chosen.relevance_score >= 0.7:
-        return "medium"
-    return "low"
+    return _score_tier(chosen)
 
 
 def review_priority(item: SegmentMatch) -> str:

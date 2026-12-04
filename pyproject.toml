@@ -17,9 +17,13 @@ dependencies = [
   "pydantic-settings>=2.2,<3.0",
   "typer>=0.12,<1.0",
   "tomli>=2.0,<3.0; python_version < '3.11'",
+  "fastapi>=0.110,<1.0",
+  "uvicorn>=0.29,<1.0",
 ]
 
 [project.optional-dependencies]
+# Kept for older install instructions; the web workflow's dependencies are now core.
+web = []
 mcp = [
   "mcp==1.30.0",
 ]
@@ -40,6 +44,9 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"cmm.web" = ["static/*"]
 
 [tool.setuptools.data-files]
 "share/scriptmate" = ["data/keyword_mapping.json", "data/demo_library_metadata.csv"]

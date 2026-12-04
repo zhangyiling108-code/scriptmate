@@ -92,6 +92,7 @@ def _candidate_from_coverr_item(item, query: str, segment: Segment, matching: Ma
         provider_meta={
             "query": query,
             "title": title,
+            "preview_video_url": urls.get("mp4_preview") or "",
             "description": item.get("description", ""),
             "aspect_ratio": item.get("aspect_ratio", ""),
             "is_ai_generated": bool(item.get("is_ai_generated", False)),

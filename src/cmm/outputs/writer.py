@@ -104,6 +104,11 @@ def _write_segments_overview_csv(result: MatchResult, path: Path) -> None:
         "visual_score",
         "evidence_scope",
         "visual_observation",
+        "p_usable",
+        "score_expected",
+        "score_confidence",
+        "needs_review",
+        "fit_statement",
     ]
     with path.open("w", encoding="utf-8-sig", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=fieldnames)
@@ -143,6 +148,11 @@ def _write_segments_overview_csv(result: MatchResult, path: Path) -> None:
                     "visual_score": _quality(chosen, "visual_score"),
                     "evidence_scope": _quality(chosen, "evidence_scope"),
                     "visual_observation": _quality(chosen, "visual_observation"),
+                    "p_usable": _quality(chosen, "p_usable"),
+                    "score_expected": _quality(chosen, "score_expected"),
+                    "score_confidence": _quality(chosen, "score_confidence"),
+                    "needs_review": _quality(chosen, "needs_review"),
+                    "fit_statement": _quality(chosen, "fit_statement"),
                     "technical_score": _quality(chosen, "technical_score"),
                     "local_match_score": _quality(chosen, "local_match_score"),
                     "aspect_fit": _quality(chosen, "aspect_fit"),
@@ -204,7 +214,27 @@ def _build_manifest(result: MatchResult):
 def _candidate_payload(candidate, primary=None, role="chosen"):
     if not candidate:
         return None
+    signals = candidate.quality_signals
     return {
+        "id": candidate.id,
+        "media_type": candidate.media_type,
+        "uri": candidate.uri,
+        "thumbnail_url": candidate.thumbnail_url or (candidate.preview_uri if candidate.media_type == "image" else ""),
+        "title": candidate.provider_meta.get("title", ""),
+        "width": candidate.width,
+        "height": candidate.height,
+        "duration": candidate.duration,
+        "score_distribution": signals.get("score_distribution"),
+        "score_expected": signals.get("score_expected"),
+        "p_usable": signals.get("p_usable"),
+        "score_spread": signals.get("score_spread"),
+        "score_confidence": signals.get("score_confidence"),
+        "needs_review": bool(signals.get("needs_review", False)),
+        "rating_source": signals.get("rating_source", ""),
+        "fit_statement": signals.get("fit_statement", ""),
+        "missing_concepts": signals.get("missing_concepts", []),
+        "conflicts": signals.get("conflicts", []),
+        "direct_score": signals.get("direct_score"),
         "source": candidate.source_type,
         "source_label": source_label(candidate),
         "selection_tag": selection_tag(candidate, primary=primary, role=role),

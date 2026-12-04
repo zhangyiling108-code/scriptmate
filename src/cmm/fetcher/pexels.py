@@ -73,6 +73,7 @@ class PexelsProvider(BaseStockProvider):
                         "query": query,
                         "user": item.get("user", {}).get("name", ""),
                         "title": item.get("url", ""),
+                        "preview_video_url": _smallest_video_link(files),
                     },
                 )
             )
@@ -207,3 +208,11 @@ def _duration_fit(target: float, actual) -> float:
     if delta <= 8.0:
         return 0.6
     return 0.35
+
+
+def _smallest_video_link(files) -> str:
+    """Lowest-resolution rendition that is still large enough for frame sampling."""
+    usable = [item for item in files if item.get("link") and min(item.get("width") or 0, item.get("height") or 0) >= 240]
+    if not usable:
+        return ""
+    return min(usable, key=lambda item: (item.get("width") or 0) * (item.get("height") or 0))["link"]

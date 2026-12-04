@@ -187,3 +187,14 @@ def test_help_outputs_utf8_before_eager_typer_processing():
                             capture_output=True, encoding="utf-8", timeout=15)
     assert result.returncode == 0, result.stderr
     assert "setup-mcp" in result.stdout
+
+
+def test_interactive_setup_reports_invalid_endpoint_and_repeats_bad_choice(tmp_path):
+    target = tmp_path / "config.toml"
+    # "3" is not an option and is asked again; then a compatible service with an endpoint carrying a query string.
+    result = runner.invoke(app, ["setup-mcp", "--config", str(target)], input="3\n1\n2\nhttps://example.org/v1?key=x\n")
+    assert result.exit_code == 2, result.output
+    assert "请输入 1 或 2" in result.output
+    assert "端点须为" in result.output
+    assert "配置向导失败" not in result.output
+    assert not target.exists()

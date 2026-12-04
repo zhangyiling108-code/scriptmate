@@ -2,7 +2,7 @@ PYTHON ?= python3
 VENV ?= .venv
 ACTIVATE = . $(VENV)/bin/activate
 
-.PHONY: bootstrap install init doctor help test
+.PHONY: bootstrap install init doctor help test web
 
 bootstrap:
 	bash scripts/bootstrap.sh
@@ -21,3 +21,6 @@ help:
 
 test:
 	$(ACTIVATE) && python -m pytest tests -q
+
+web:
+	bash scripts/start-web.sh
