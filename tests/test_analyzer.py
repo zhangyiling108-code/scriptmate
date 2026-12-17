@@ -1,4 +1,10 @@
-﻿from cmm.analyzer.llm_analyzer import LLMAnalyzer
+import asyncio
+import re
+
+import httpx
+import pytest
+
+from cmm.analyzer.llm_analyzer import LLMAnalyzer
 from cmm.config import ModelSettings
 from cmm.exceptions import AnalyzerError
 
@@ -87,7 +93,11 @@ def test_analyzer_prompt_requires_english_first_stock_queries():
     assert "translate the full script internally into natural English" in prompt
     assert "never Chinese" in prompt
     assert "Do not use text_card" in prompt
-    assert "electric vehicle factory assembly line" in prompt
+    # Topic-neutral guidance: no example topics that would steer unrelated scripts.
+    assert "subject + action or state + setting" in prompt
+    assert "electric vehicle" not in prompt and "metabolism" not in prompt
+    assert "video clips only" not in prompt
+    assert "video clips only" in analyzer._build_prompt("恐龙灭绝。", "9:16", "video")
 
 
 def test_analyzer_filters_chinese_search_queries_from_model_payload(monkeypatch):
@@ -193,7 +203,7 @@ def test_analyzer_raises_when_remote_fails_and_fallback_is_disabled(monkeypatch)
         raise AssertionError("Expected AnalyzerError when fallback is disabled.")
 
 
-def test_analyzer_forces_explanatory_metabolism_segments_to_data_card(monkeypatch):
+def test_analyzer_keeps_the_planner_choice_for_explanatory_segments(monkeypatch):
     analyzer = LLMAnalyzer(
         ModelSettings(provider="openai", model="gpt-4.1-mini", api_key="x", base_url="https://example.com/v1")
     )
@@ -224,11 +234,12 @@ def test_analyzer_forces_explanatory_metabolism_segments_to_data_card(monkeypatc
     monkeypatch.setattr(LLMAnalyzer, "_request_completion", fake_request_completion)
     result = __import__("asyncio").run(analyzer.analyze("植物会影响身体代谢。", "9:16"))
 
-    assert result.segments[0].visual_type == "data_card"
+    # The planner chose stock_image; keyword rules no longer override it.
+    assert result.segments[0].visual_type == "stock_image"
     assert result.segments[0].scene_type == "infographic"
 
 
-def test_analyzer_forces_economic_causal_segments_to_data_card(monkeypatch):
+def test_analyzer_keeps_the_planner_choice_for_economic_segments(monkeypatch):
     analyzer = LLMAnalyzer(
         ModelSettings(provider="openai", model="gpt-4.1-mini", api_key="x", base_url="https://example.com/v1")
     )
@@ -259,8 +270,18 @@ def test_analyzer_forces_economic_causal_segments_to_data_card(monkeypatch):
     monkeypatch.setattr(LLMAnalyzer, "_request_completion", fake_request_completion)
     result = __import__("asyncio").run(analyzer.analyze("经济增长会影响消费与投资信心。", "9:16"))
 
-    assert result.segments[0].visual_type == "data_card"
-    assert result.segments[0].scene_type == "infographic"
+    assert result.segments[0].visual_type == "stock_video"
+    assert result.segments[0].scene_type == "b_roll"
+
+
+@pytest.mark.parametrize("text", ["植物会影响身体代谢。", "经济增长会影响消费与投资信心。"])
+def test_heuristic_fallback_still_forces_explanatory_cards(text):
+    from cmm.models import Segment
+
+    analyzer = LLMAnalyzer(ModelSettings(provider="openai", model="m", api_key="x", base_url="https://example.com/v1"))
+    segment = Segment(id=1, text=text, segment_role="explanation", visual_type="stock_video", scene_type="b_roll")
+    (result,) = analyzer._postprocess_segments([segment], text)
+    assert result.visual_type == "data_card"
 
 
 def test_analyzer_keeps_concrete_economic_city_scene_as_stock_video(monkeypatch):
@@ -333,3 +354,44 @@ def test_analyzer_applies_document_context_to_segments(monkeypatch):
     assert "china" in " ".join(segment.context_tags).lower()
     assert "economy" in segment.narrative_subject.lower()
     assert any("china" in query.lower() for query in segment.search_queries)
+
+
+def _planner(timeout=30.0):
+    return LLMAnalyzer(ModelSettings(provider="deepseek", model="m", api_key="x", base_url="https://example.com", timeout_seconds=timeout))
+
+
+def test_analysis_timeout_grows_with_script_length():
+    from cmm.analyzer.llm_analyzer import MAX_ANALYSIS_SECONDS, analysis_timeout
+
+    settings = _planner().settings
+    assert analysis_timeout(settings, "短") == pytest.approx(60.3)
+    assert analysis_timeout(settings, "字" * 710) == pytest.approx(273.0)
+    assert analysis_timeout(settings, "字" * 20000) == MAX_ANALYSIS_SECONDS
+    assert analysis_timeout(_planner(timeout=600).settings, "短") == 600
+
+
+def test_analyzer_uses_the_scaled_timeout_and_reports_it(monkeypatch):
+    seen = []
+
+    async def slow_request_completion(self, prompt: str) -> str:
+        seen.append(self.settings.timeout_seconds)
+        raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(LLMAnalyzer, "_request_completion", slow_request_completion)
+    with pytest.raises(AnalyzerError, match="273 秒内没有返回结果"):
+        asyncio.run(_planner().analyze("字" * 710, "9:16"))
+    # The HTTP client gets the same budget, and a timeout is not retried with the second prompt.
+    assert seen == [pytest.approx(273.0)]
+
+
+@pytest.mark.parametrize("error, message", [
+    (httpx.HTTPStatusError("401", request=httpx.Request("POST", "https://example.com"), response=httpx.Response(401)), "HTTP 401）：API Key 无效"),
+    (httpx.ConnectError("boom"), "连不上文案分析模型（ConnectError）"),
+])
+def test_analyzer_reports_request_failures_plainly(monkeypatch, error, message):
+    async def failing_request_completion(self, prompt: str) -> str:
+        raise error
+
+    monkeypatch.setattr(LLMAnalyzer, "_request_completion", failing_request_completion)
+    with pytest.raises(AnalyzerError, match=re.escape(message)):
+        asyncio.run(_planner().analyze("大家好，今天聊经济增长。", "9:16"))

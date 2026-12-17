@@ -247,7 +247,7 @@ def test_stock_search_filters_avoid_terms_and_adds_visual_caption(tmp_path: Path
     assert "server" in filtered[0].provider_meta["visual_caption"]
 
 
-def test_stock_search_filters_to_requested_aspect_ratio(tmp_path: Path):
+def test_stock_search_keeps_off_aspect_footage_as_crop_candidates(tmp_path: Path):
     mapping = tmp_path / "mapping.json"
     mapping.write_text("{}", encoding="utf-8")
     generic_dir = tmp_path / "generic"
@@ -280,7 +280,30 @@ def test_stock_search_filters_to_requested_aspect_ratio(tmp_path: Path):
 
     filtered = service._apply_quality_filters(candidates)
 
-    assert [candidate.id for candidate in filtered] == ["classic"]
+    assert [candidate.id for candidate in filtered] == ["wide", "classic"]
+    wide, classic = filtered
+    assert wide.quality_signals["needs_crop"] is True
+    assert "1440×1080" in wide.quality_signals["crop_note"]
+    assert "needs_crop" not in classic.quality_signals
+
+
+def test_vertical_target_keeps_landscape_hd_but_drops_crops_that_get_too_small(tmp_path: Path):
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text("{}", encoding="utf-8")
+    service = StockSearchService(
+        SourcesSettings(),
+        MatchingSettings(video_min_resolution=720, target_aspect="9:16", video_orientation="vertical"),
+        FallbackManager(str(mapping), str(tmp_path)),
+        FileCache(str(tmp_path / "cache")),
+    )
+    def video(identifier, width, height):
+        return MaterialCandidate(id=identifier, source_type="nasa", media_type="video", uri="https://example.com/" + identifier + ".mp4", width=width, height=height)
+
+    filtered = service._apply_quality_filters([video("hd", 1920, 1080), video("small", 1280, 720), video("vertical", 1080, 1920)])
+
+    assert [candidate.id for candidate in filtered] == ["hd", "vertical"]
+    assert "约 32% 的宽度" in filtered[0].quality_signals["crop_note"]
+    assert "608×1080" in filtered[0].quality_signals["crop_note"]
 
 
 def test_stock_search_expands_multiple_geo_modifiers_for_compare_context(tmp_path: Path):
@@ -356,3 +379,101 @@ def test_stock_search_cache_key_changes_with_orientation_and_resolution(tmp_path
         __import__("cmm.fetcher.pexels", fromlist=["PexelsProvider"]).PexelsProvider.search = original
 
     assert calls["count"] == 2
+
+
+def _media_service(tmp_path: Path, media_type: str) -> StockSearchService:
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text("{}", encoding="utf-8")
+    generic_dir = tmp_path / "generic"
+    generic_dir.mkdir()
+    return StockSearchService(
+        SourcesSettings(enabled=["pexels", "openverse"]),
+        MatchingSettings(video_orientation="vertical", target_aspect="9:16", media_type=media_type),
+        FallbackManager(str(mapping), str(generic_dir)),
+        FileCache(str(tmp_path / "cache")),
+    )
+
+
+def _mixed_results(provider: str):
+    return [
+        MaterialCandidate(id=provider + "-video", source_type=provider, media_type="video",
+                          uri="https://example.com/" + provider + ".mp4", width=1080, height=1920),
+        MaterialCandidate(id=provider + "-image", source_type=provider, media_type="image",
+                          uri="https://example.com/" + provider + ".jpg", width=1080, height=1920),
+    ]
+
+
+def test_image_preference_searches_image_sources_and_keeps_only_images(tmp_path: Path):
+    service = _media_service(tmp_path, "image")
+    seen = []
+
+    async def fake_provider_search(provider: str, query: str, segment: Segment):
+        seen.append((provider, segment.visual_type))
+        return _mixed_results(provider)
+
+    service._cached_provider_search = fake_provider_search  # type: ignore[method-assign]
+    segment = Segment(id=1, text="冰川融化", visual_type="stock_video", search_queries=["glacier"], keywords_en=["glacier"])
+    results = __import__("asyncio").run(service.search(segment))
+
+    assert {provider for provider, _ in seen} == {"pexels", "openverse"}
+    assert {visual_type for _, visual_type in seen} == {"stock_image"}
+    assert results and all(item.media_type == "image" for item in results)
+
+
+def test_video_preference_skips_image_only_sources_and_drops_images(tmp_path: Path):
+    service = _media_service(tmp_path, "video")
+    seen = []
+
+    async def fake_provider_search(provider: str, query: str, segment: Segment):
+        seen.append(provider)
+        return _mixed_results(provider)
+
+    service._cached_provider_search = fake_provider_search  # type: ignore[method-assign]
+    segment = Segment(id=1, text="冰川融化", visual_type="stock_image", search_queries=["glacier"], keywords_en=["glacier"])
+    results = __import__("asyncio").run(service.search(segment))
+
+    assert set(seen) == {"pexels"}
+    assert results and all(item.media_type == "video" for item in results)
+
+
+def test_media_preference_warns_when_no_enabled_source_supports_it(tmp_path: Path):
+    service = _media_service(tmp_path, "video")
+    service.sources.enabled = ["openverse"]
+
+    async def fake_provider_search(provider: str, query: str, segment: Segment):
+        return []
+
+    service._cached_provider_search = fake_provider_search  # type: ignore[method-assign]
+    segment = Segment(id=1, text="冰川", visual_type="stock_video", search_queries=["glacier"], keywords_en=["glacier"])
+    assert __import__("asyncio").run(service.search(segment)) == []
+    assert "media_type=video: no enabled source supports it" in service.warnings
+
+
+def _crop_service(tmp_path: Path, **matching):
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text("{}", encoding="utf-8")
+    return StockSearchService(
+        SourcesSettings(),
+        MatchingSettings(video_min_resolution=720, target_aspect="9:16", video_orientation="vertical", **matching),
+        FallbackManager(str(mapping), str(tmp_path)),
+        FileCache(str(tmp_path / "cache")),
+    )
+
+
+def _video(identifier: str, source: str, width: int, height: int) -> MaterialCandidate:
+    return MaterialCandidate(id=identifier, source_type=source, media_type="video", uri="https://example.com/" + identifier + ".mp4", width=width, height=height)
+
+
+def test_crop_candidates_are_capped_round_robin_across_sources(tmp_path: Path):
+    service = _crop_service(tmp_path, crop_candidate_limit=4)
+    candidates = [_video("native", "pexels", 1080, 1920)]
+    candidates += [_video("pexels-" + str(i), "pexels", 1920, 1080) for i in range(5)]
+    candidates += [_video("nasa-" + str(i), "nasa", 1920, 1080) for i in range(3)]
+    kept = service._limit_crop_candidates(service._apply_quality_filters(candidates))
+    assert [candidate.id for candidate in kept] == ["native", "pexels-0", "nasa-0", "pexels-1", "nasa-1"]
+
+
+def test_crop_candidate_limit_zero_drops_off_aspect_footage(tmp_path: Path):
+    service = _crop_service(tmp_path, crop_candidate_limit=0)
+    kept = service._apply_quality_filters([_video("native", "pexels", 1080, 1920), _video("wide", "nasa", 1920, 1080)])
+    assert [candidate.id for candidate in kept] == ["native"]

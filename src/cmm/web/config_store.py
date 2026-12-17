@@ -180,8 +180,8 @@ def apply_form(path: Path, form: Dict[str, Any]) -> Dict[str, Any]:
     scoring = form.get("scoring") or {}
     judge["vision"] = vision
     mode = scoring.get("mode", "auto")
-    if mode not in {"auto", "ssr", "direct"}:
-        raise ValueError("评分方式必须是 auto、ssr 或 direct。")
+    if mode not in {"auto", "rubric", "ssr", "direct"}:
+        raise ValueError("评分方式必须是 auto、rubric、ssr 或 direct。")
     judge["scoring"] = mode
     if scoring.get("independent") is None:
         judge.pop("independent", None)
@@ -316,7 +316,7 @@ def readiness(path: Path) -> Dict[str, Any]:
         "vision": settings.judge.vision and model_supports_image_input(judge),
         "ffmpeg": bool(shutil.which("ffmpeg")),
     }
-    if mode == "ssr" and not embedding_ready:
-        status["scoring_error"] = "SSR 评分需要向量模型的 API Key（例如阿里云百炼）；也可以把评分方式改成直接打分。"
+    if (mode == "ssr" or settings.judge.scoring == "ssr") and not embedding_ready:
+        status["scoring_error"] = "SSR 评分需要向量模型的 API Key（例如阿里云百炼）；不想配置的话，把评分方式改回“自动”即可"
     status["ready"] = bool(status["planner_ready"] and status["judge_ready"] and usable_sources and not status["scoring_error"])
     return status

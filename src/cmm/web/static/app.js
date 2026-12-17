@@ -20,6 +20,8 @@
     metadata: ["仅依据标题/标签", "warn"],
   };
   const METHOD_LABELS = {
+    rubric_vision_judge: "量表评分 · 看图评审",
+    rubric_llm_judge: "量表评分 · 元数据评审",
     ssr_vision_judge: "SSR · 看图评审",
     ssr_llm_judge: "SSR · 元数据评审",
     vision_judge: "直接打分 · 看图",
@@ -30,9 +32,14 @@
     heuristic: "启发式（降级）",
     local_index: "本地素材索引",
   };
-  const MODE_LABELS = { ssr: "语义相似度评分（SSR）", direct: "直接打分", typesafe: "TypeSafe 分布评分", "": "未就绪" };
+  const MODE_LABELS = { rubric: "量表评分", ssr: "语义相似度评分（SSR）", direct: "直接打分", typesafe: "TypeSafe 分布评分", "": "未就绪" };
   const ASPECTS = [
     ["9:16", "竖屏", 12, 20], ["16:9", "横屏", 22, 12], ["1:1", "方形", 16, 16], ["3:4", "竖版 3:4", 14, 18], ["4:3", "横版 4:3", 18, 14],
+  ];
+  const MEDIA_TYPES = [
+    ["auto", "自动", "按每段内容选视频或图片"],
+    ["video", "只要视频", "Openverse、Commons 只有图片，会被跳过"],
+    ["image", "只要图片", "Coverr 只有视频，会被跳过"],
   ];
 
   // ---------- helpers ----------
@@ -62,12 +69,12 @@
     }
     return data;
   }
-  function toast(message) {
+  function toast(message, duration) {
     const el = document.getElementById("toast");
     el.textContent = message;
     el.hidden = false;
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => { el.hidden = true; }, 2600);
+    toast.timer = setTimeout(() => { el.hidden = true; }, duration || 2600);
   }
   function mediaUrl(jobId, value) {
     if (!value) return "";
@@ -188,20 +195,24 @@
       "</section>" +
       '<section class="card"><div class="card-head"><h2>评分方式</h2><span class="chip accent">当前：' + esc(MODE_LABELS[r.scoring_mode || ""] || r.scoring_mode) + "</span></div>" +
       '<div class="radio-cards">' +
-      radioCard("scoring_mode", "auto", s.scoring.mode, "自动（推荐）", "填了向量模型就用 SSR，否则直接打分") +
-      radioCard("scoring_mode", "ssr", s.scoring.mode, "语义相似度评分 SSR", "评审先写结论，再换算成 1–5 档分布") +
-      radioCard("scoring_mode", "direct", s.scoring.mode, "直接打分", "评审直接给 0–1 分，最省事") +
+      radioCard("scoring_mode", "auto", s.scoring.mode, "自动（推荐）", "评分模型先写结论，再给出 1–5 档的概率，不用额外配置") +
       "</div>" +
-      '<p class="muted small">SSR 参考高露洁与 PyMC Labs 的论文（arXiv:2510.08338）：直接让模型报分容易挤在几个数上，先写结论再映射成分布更接近人工判断，还能看出模型有多拿不准。</p>' +
+      '<label class="check"><input type="checkbox" name="video_frames"' + (s.scoring.video_frames ? " checked" : "") + "><span><strong>视频抽帧核验</strong>：从视频预览里均匀抽 4 帧拼图给评分模型看，而不是只看封面（需要开启“看图片”" + (r.ffmpeg ? "" : "，并安装 ffmpeg——当前未检测到") + "）</span></label>" +
+      '<details id="scoring-advanced"' + (s.scoring.mode !== "auto" || s.embedding.enabled ? " open" : "") + "><summary>高级：其他评分方式与向量模型（一般不用改）</summary>" +
+      '<div class="radio-cards">' +
+      radioCard("scoring_mode", "rubric", s.scoring.mode, "量表评分", "和“自动”相同，但配了向量模型也不改用 SSR") +
+      radioCard("scoring_mode", "ssr", s.scoring.mode, "语义相似度评分 SSR", "需要向量模型：评审结论换算成分布，更稳定") +
+      radioCard("scoring_mode", "direct", s.scoring.mode, "直接打分", "评审直接给 0–1 分，没有概率分布") +
+      "</div>" +
+      '<p class="muted small">SSR 参考高露洁与 PyMC Labs 的论文（arXiv:2510.08338）：先写结论，再用向量相似度映射成分布，比模型自己报概率校准得更好，但要多配一个向量模型（例如阿里云百炼）。选“自动”时，配好下面的向量模型就会自动改用 SSR。</p>' +
       '<label class="field"><span>每个候选单独评审</span><select name="independent">' +
-      '<option value="auto"' + (independent === "auto" ? " selected" : "") + ">自动（SSR 单独评，直接打分 4 个一批）</option>" +
+      '<option value="auto"' + (independent === "auto" ? " selected" : "") + ">自动（SSR 单独评，其余 4 个一批）</option>" +
       '<option value="on"' + (independent === "on" ? " selected" : "") + ">总是单独评（更客观，请求更多）</option>" +
       '<option value="off"' + (independent === "off" ? " selected" : "") + ">4 个一批（更省请求）</option></select></label>" +
-      '<label class="check"><input type="checkbox" name="video_frames"' + (s.scoring.video_frames ? " checked" : "") + "><span><strong>视频抽帧核验</strong>：从视频预览里均匀抽 4 帧拼图给评分模型看，而不是只看封面（需要开启“看图片”" + (r.ffmpeg ? "" : "，并安装 ffmpeg——当前未检测到") + "）</span></label>" +
-      "</section>" +
-      '<section class="card"><div class="card-head"><h2>向量模型（SSR 需要）</h2><div>' + testButton("embedding") + "</div></div>" +
-      '<label class="check"><input type="checkbox" name="embedding_enabled"' + (s.embedding.enabled ? " checked" : "") + "><span>启用（把评审结论换算成评分分布）</span></label>" +
-      '<div id="embedding-fields"' + (s.embedding.enabled ? "" : " hidden") + ">" + modelBlock("embedding", s.embedding, p.embeddings) + "</div></section>" +
+      '<div class="subcard"><div class="card-head"><h3>向量模型（仅 SSR 需要）</h3><div>' + testButton("embedding") + "</div></div>" +
+      '<label class="check"><input type="checkbox" name="embedding_enabled"' + (s.embedding.enabled ? " checked" : "") + "><span>启用向量模型（勾选后才能填写下面的服务商和 Key）</span></label>" +
+      '<fieldset id="embedding-fields" class="plain"' + (s.embedding.enabled ? "" : " disabled") + ">" + modelBlock("embedding", s.embedding, p.embeddings) + "</fieldset></div>" +
+      "</details></section>" +
       '<section class="card"><div class="card-head"><h2>素材源</h2><div>' + testButton("pexels") + testButton("pixabay") + "</div></div>" +
       '<div class="grid-2"><div>' + sources + "</div><div>" +
       keyField("pexels_key", s.sources.keys.pexels, p.sources.pexels.key_url, "Pexels Key") +
@@ -214,7 +225,7 @@
 
     const form = document.getElementById("settings-form");
     form.judge_same.addEventListener("change", () => { document.getElementById("judge-own").hidden = form.judge_same.checked; });
-    form.embedding_enabled.addEventListener("change", () => { document.getElementById("embedding-fields").hidden = !form.embedding_enabled.checked; });
+    form.embedding_enabled.addEventListener("change", () => { document.getElementById("embedding-fields").disabled = !form.embedding_enabled.checked; });
     form.querySelectorAll("[data-preset-for]").forEach((select) => {
       select.addEventListener("change", () => {
         const prefix = select.dataset.presetFor;
@@ -249,6 +260,11 @@
       button.addEventListener("click", async () => {
         const target = button.dataset.test;
         const out = form.querySelector('[data-result="' + target + '"]');
+        if (target === "embedding" && !form.embedding_enabled.checked) {
+          out.className = "test-result fail";
+          out.textContent = "请先勾选“启用向量模型”并填写 Key。";
+          return;
+        }
         out.className = "test-result";
         out.textContent = "保存并测试中…";
         try {
@@ -325,6 +341,9 @@
       '<div class="field"><span>画面比例</span><div class="radio-cards">' +
       ASPECTS.map(([value, label, w, h], i) => '<label><input type="radio" name="aspect" value="' + value + '"' + (i === 0 ? " checked" : "") + '><span class="shape" style="width:' + w + "px;height:" + h + 'px"></span><strong>' + esc(value) + '</strong><span class="muted small">' + esc(label) + "</span></label>").join("") +
       "</div></div>" +
+      '<div class="field"><span>素材类型</span><div class="radio-cards">' +
+      MEDIA_TYPES.map(([value, title, desc], i) => radioCard("media_type", value, i === 0 ? value : "", title, desc)).join("") +
+      "</div></div>" +
       '<div class="grid-2"><label class="field"><span>最低分辨率</span><select name="resolution"><option value="1080">1080p（推荐）</option><option value="4K">4K</option><option value="720">720p</option></select></label>' +
       '<label class="field"><span>每段候选数</span><select name="top">' + [3, 4, 5, 6, 8].map((n) => '<option value="' + n + '">' + n + " 条</option>").join("") + "</select></label></div>" +
       "<details><summary>高级选项</summary>" +
@@ -355,6 +374,7 @@
             text: form.text.value,
             aspect: form.querySelector('input[name="aspect"]:checked').value,
             resolution: form.resolution.value,
+            media_type: form.querySelector('input[name="media_type"]:checked').value,
             top: Number(form.top.value),
             download: form.download.checked,
             allow_judge_fallback: form.allow_judge_fallback.checked,
@@ -410,11 +430,61 @@
     pollTimer = setTimeout(() => { if (location.hash === "#/job/" + encodeURIComponent(jobId)) route(); }, 1500);
   }
 
+  let reviewMediaType = "auto";
+  const REMATCH_MEDIA = [["auto", "视频或图片"], ["video", "只要视频"], ["image", "只要图片"]];
+
+  // Second-round matching for one segment: new queries from the planner, steered by an optional hint.
+  function rematchHtml(segment) {
+    const history = segment.rematches || [];
+    const last = history[history.length - 1];
+    return '<div class="rematch">' +
+      '<button type="button" class="btn small" data-rematch-toggle>二次匹配</button>' +
+      (history.length ? ' <span class="muted small">已二次匹配 ' + history.length + " 次，上次搜索词：" + esc((last.queries || []).join("、")) + "</span>" : "") +
+      '<form class="rematch-form" hidden>' +
+      '<label class="field"><span>想要什么画面？ <span class="hint">可不填：不填就换一批不同角度、不同景别的画面</span></span>' +
+      '<input type="text" name="hint" maxlength="200" placeholder="例如：冰川崩塌的航拍、卫星视角的海岸线"></label>' +
+      '<div class="rematch-row"><select name="media_type">' +
+      REMATCH_MEDIA.map(([value, label]) => '<option value="' + value + '"' + (value === reviewMediaType ? " selected" : "") + ">" + label + "</option>").join("") +
+      '</select><button type="submit" class="btn small primary">重新搜索这一段</button>' +
+      '<span class="muted small" data-rematch-status></span></div></form></div>';
+  }
+
+  function bindRematch(el, jobId, segment, feedback) {
+    const toggle = el.querySelector("[data-rematch-toggle]");
+    const form = el.querySelector(".rematch-form");
+    if (!toggle || !form) return;
+    toggle.addEventListener("click", () => {
+      form.hidden = !form.hidden;
+      if (!form.hidden) form.hint.focus();
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = form.querySelector("button[type=submit]");
+      const status = form.querySelector("[data-rematch-status]");
+      submit.disabled = true;
+      status.textContent = "正在重新规划搜索词、搜索并评审，通常 20–60 秒……";
+      try {
+        const result = await api("/api/jobs/" + encodeURIComponent(jobId) + "/segments/" + encodeURIComponent(segment.id) + "/rematch", {
+          method: "POST", json: { hint: form.hint.value.trim(), media_type: form.media_type.value },
+        });
+        Object.assign(segment, result.segment);
+        renderSegment(el, jobId, segment, feedback, result.added[0] || null);
+        const warnings = (result.warnings || []).slice(0, 2);
+        const summary = result.added.length ? "新增 " + result.added.length + " 条候选，已排在备选最前面" : "这次没有找到新的候选，换个说法再试试";
+        toast(warnings.length ? summary + "。部分素材源出错：" + warnings.join("；") : summary, warnings.length ? 9000 : 2600);
+      } catch (error) {
+        status.textContent = error.message;
+        submit.disabled = false;
+      }
+    });
+  }
+
   function segmentCandidates(segment) {
     return [segment.chosen, ...(segment.alternatives || [])].filter(Boolean);
   }
 
   function renderReview(jobId, data) {
+    reviewMediaType = data.input.media_type || "auto";
     const manifest = data.manifest;
     const feedback = data.feedback || { ratings: {}, selections: {} };
     const summary = manifest.match_summary || {};
@@ -467,6 +537,7 @@
       (segment.edit_suggestion ? '<div class="muted small">剪辑建议：' + esc(segment.edit_suggestion) + "</div>" : "") +
       ((segment.notes || []).slice(1).length ? '<ul class="notes">' + segment.notes.slice(1).map((n) => "<li>" + esc(n) + "</li>").join("") + "</ul>" : "") +
       (segment.external_search_links || []).map((link) => '<a class="btn small" target="_blank" rel="noreferrer" href="' + esc(link.url) + '">去 ' + esc(link.name) + " 搜</a> ").join("") +
+      rematchHtml(segment) +
       "</div>";
     let right = "";
     if (segment.type === "skip") {
@@ -502,6 +573,7 @@
       } catch (error) { toast(error.message); }
     }));
     el.querySelectorAll(".dist").forEach(bindDistTooltip);
+    bindRematch(el, jobId, segment, feedback);
   }
 
   function previewHtml(jobId, candidate) {
@@ -525,8 +597,10 @@
     if (c.uri && /^https?:/i.test(c.uri)) links.push('<a href="' + esc(c.uri) + '" target="_blank" rel="noreferrer">素材直链</a>');
     return previewHtml(jobId, c) +
       '<div class="primary-head"><div>' + (isPrimary ? '<span class="chip accent">主选</span> ' : '<span class="chip">备选</span> ') +
+      (c.rematch_round ? '<span class="chip accent">二次匹配 · 第 ' + esc(c.rematch_round) + " 轮</span> " : "") +
       '<span class="chip">' + esc(c.source_label || c.source) + '</span> <span class="chip ' + scope[1] + '">' + esc(scope[0]) + "</span> " +
-      (c.resolution ? '<span class="chip">' + esc(c.resolution) + "</span>" : "") + "</div>" +
+      (c.resolution ? '<span class="chip">' + esc(c.resolution) + "</span>" : "") +
+      (c.needs_crop ? ' <span class="chip warn" title="' + esc(c.crop_note || "") + '">需裁切</span>' : "") + "</div>" +
       '<div class="actions">' + (isPrimary ? (segment.chosen && segment.chosen.id !== c.id ? '<button class="btn small" data-select="0">恢复自动主选</button>' : "") : '<button class="btn small primary" data-select="1">设为主选</button>') + "</div></div>" +
       distChart(c) +
       (c.fit_statement ? '<div class="verdict">' + esc(c.fit_statement) + "</div>" : (c.reason ? '<div class="verdict">' + esc(c.reason) + "</div>" : "")) +
@@ -549,7 +623,7 @@
     const media = thumb ? '<img loading="lazy" alt="" src="' + esc(thumb) + '">' : '<div class="thumb-empty">' + (c.media_type === "video" ? "视频" : "无预览") + "</div>";
     const score = c.p_usable != null ? "可用 " + pct(c.p_usable) : "分 " + fmt(c.score);
     return '<button type="button" class="alt' + (focused ? " focused" : "") + '" data-focus="' + esc(c.id) + '">' + media +
-      '<div class="meta"><span>' + (primary ? "主选" : esc(c.source_label || c.source)) + "</span><span>" + esc(score) + "</span></div>" +
+      '<div class="meta"><span>' + (primary ? "主选" : (c.rematch_round ? "二次 · " : "") + esc(c.source_label || c.source)) + "</span><span>" + esc(score) + "</span></div>" +
       ((ratingEntry && ratingEntry.rating) ? '<div class="meta muted"><span>你评 ' + ratingEntry.rating + " 分</span></div>" : "") + "</button>";
   }
 

@@ -89,11 +89,51 @@ GENERAL_AVOID_TERMS = [
 ]
 
 
-def enrich_segment_plan(segment: Segment) -> None:
+# Style words the planner adds for unfilmable subjects. Stock search ranks on them loosely,
+# so "asteroid impact ocean CGI" can bury the best "asteroid impact ocean" results.
+STYLE_WORDS = frozenset({"cgi", "animation", "animated", "3d", "render", "rendering", "rendered", "footage", "cinematic", "stock", "vfx", "clip", "video"})
+
+
+def plain_variant(query: str) -> str:
+    """The query without style words; empty when nothing changes or too little is left."""
+    tokens = str(query).split()
+    kept = [token for token in tokens if token.lower().strip(",.;:") not in STYLE_WORDS]
+    if len(kept) < 2 or len(kept) == len(tokens):
+        return ""
+    return " ".join(kept)
+
+
+def with_plain_variants(queries: List[str]) -> List[str]:
+    """Each query followed by its plain variant, so both survive a per-provider query cap."""
+    result: List[str] = []
+    for query in queries:
+        result.append(query)
+        variant = plain_variant(query)
+        if variant:
+            result.append(variant)
+    return result
+
+
+def contains_hint(blob: str, hint: str) -> bool:
+    """Chinese hints match as substrings; Latin hints only as whole words ("ev" must not match "level")."""
+    hint = hint.lower()
+    if _contains_cjk(hint):
+        return hint in blob
+    return re.search(r"(?<![a-z0-9])" + re.escape(hint) + r"(?![a-z0-9])", blob) is not None
+
+
+def contains_any_hint(blob: str, hints) -> bool:
+    lowered = blob.lower()
+    return any(contains_hint(lowered, hint) for hint in hints)
+
+
+def enrich_segment_plan(segment: Segment, apply_topic_rules: bool = True) -> None:
+    """Normalize a segment's shots; with apply_topic_rules, also add the topic tables (heuristic fallback only)."""
+    if not apply_topic_rules:
+        segment.shots = [_normalize_shot(shot, segment.avoid_terms) for shot in segment.shots]
+        return
     blob = _segment_blob(segment)
-    matched_rules = [rule for rule in DOMAIN_RULES if any(hint in blob for hint in rule["hints"])]
-    if not matched_rules:
-        matched_rules = []
+    matched_rules = [rule for rule in DOMAIN_RULES if contains_any_hint(blob, rule["hints"])]
 
     extra_queries: List[str] = []
     provider_queries: Dict[str, List[str]] = {"pexels": [], "pixabay": []}
@@ -138,7 +178,7 @@ def candidate_bucket(score: float) -> str:
 
 def candidate_matches_avoid_terms(segment: Segment, evidence: str) -> bool:
     lowered = evidence.lower()
-    return any(term.lower() in lowered for term in segment.avoid_terms if term)
+    return any(contains_hint(lowered, term) for term in segment.avoid_terms if term)
 
 
 def visual_caption_for_candidate(fields: List[str]) -> str:
@@ -154,11 +194,11 @@ def visual_caption_for_candidate(fields: List[str]) -> str:
 def _infer_shots(segment: Segment, rules: List[dict]) -> List[ShotPlan]:
     blob = _segment_blob(segment)
     shots: List[ShotPlan] = []
-    if any(hint in blob for hint in ("factory", "production", "工厂", "生产")):
+    if contains_any_hint(blob, ("factory", "production", "工厂", "生产")):
         shots.append(ShotPlan(intent="factory production", queries=["factory assembly line", "automotive manufacturing"]))
-    if any(hint in blob for hint in ("port", "ship", "export", "港口", "装船", "出口")):
+    if contains_any_hint(blob, ("port", "ship", "export", "港口", "装船", "出口")):
         shots.append(ShotPlan(intent="shipping logistics", queries=["cars at shipping port", "container port logistics"]))
-    if any(hint in blob for hint in ("global", "market", "全球", "市场")):
+    if contains_any_hint(blob, ("global", "market", "全球", "市场")):
         shots.append(ShotPlan(intent="global market", queries=["global logistics network", "world map trade routes"]))
     if not shots and rules:
         first = rules[0]

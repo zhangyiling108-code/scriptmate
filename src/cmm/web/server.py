@@ -12,7 +12,7 @@ import secrets
 import socket
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 import webbrowser
 
 from pydantic import BaseModel, Field
@@ -22,6 +22,7 @@ from cmm.config import Settings, scoring_mode
 from cmm.evaluation import evaluate_root
 from cmm.feedback import load_feedback, record_feedback
 from cmm.mcp_service import ScriptMateService
+from cmm.rematch import MAX_HINT_CHARS, RematchError, rematch_segment
 from cmm.web import config_store
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -38,6 +39,12 @@ class StartJob(BaseModel):
     allow_judge_fallback: bool = False
     allow_search_fallback: bool = False
     allow_generated_fallback: bool = False
+    media_type: Literal["auto", "video", "image"] = "auto"
+
+
+class Rematch(BaseModel):
+    hint: str = Field(default="", max_length=MAX_HINT_CHARS)
+    media_type: Optional[Literal["auto", "video", "image"]] = None
 
 
 class Feedback(BaseModel):
@@ -46,6 +53,15 @@ class Feedback(BaseModel):
     rating: Optional[int] = Field(default=None, ge=1, le=5)
     clear_rating: bool = False
     select: Optional[bool] = None
+
+
+def _versioned_index() -> str:
+    """Append each asset's mtime so browsers fetch fresh JS/CSS after an update."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for name in ("app.js", "app.css"):
+        version = int((STATIC_DIR / name).stat().st_mtime)
+        html = html.replace("/static/" + name + '"', "/static/" + name + "?v=" + str(version) + '"')
+    return html
 
 
 def _load_settings(config_path: Path) -> Settings:
@@ -57,6 +73,8 @@ class WebState:
         self.config_path = Path(config_path).expanduser().resolve()
         self.output_root = Path(output_root).expanduser().resolve()
         self.service = ScriptMateService(self._settings_or_default(), self.output_root, self.config_path)
+        # Jobs with a re-match in flight: each rewrites that job's manifest.json.
+        self.rematching: set = set()
 
     def _settings_or_default(self) -> Settings:
         try:
@@ -73,7 +91,7 @@ class WebState:
 
 def create_app(config_path: Path, output_root: Path, token: str = ""):
     from fastapi import FastAPI, HTTPException, Request
-    from fastapi.responses import FileResponse, JSONResponse, Response
+    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
     from fastapi.staticfiles import StaticFiles
 
     # Provider URLs can carry keys in query strings (e.g. Pixabay); keep request logs quiet.
@@ -104,7 +122,7 @@ def create_app(config_path: Path, output_root: Path, token: str = ""):
 
     @app.get("/")
     async def index():
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
+        return HTMLResponse(_versioned_index(), headers={"Cache-Control": "no-store"})
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -149,14 +167,14 @@ def create_app(config_path: Path, output_root: Path, token: str = ""):
             record = state.service.start_match(
                 body.text, body.aspect, body.top, body.resolution, body.download,
                 body.allow_planner_fallback, body.allow_judge_fallback,
-                body.allow_search_fallback, body.allow_generated_fallback,
+                body.allow_search_fallback, body.allow_generated_fallback, body.media_type,
             )
         except Exception as exc:
             fail(exc)
         settings = state.service.settings
         _write_json(Path(record["output_dir"]) / "input.json", {
             "text": body.text, "aspect": body.aspect, "resolution": body.resolution, "top": body.top,
-            "download": body.download, "created_at": record["created_at"],
+            "media_type": body.media_type, "download": body.download, "created_at": record["created_at"],
             "scoring_mode": _safe_mode(settings), "judge_model": settings.judge_model.model,
             "vision": settings.judge.vision,
             "embedding_model": settings.embedding_model.model if settings.embedding_model else "",
@@ -223,6 +241,28 @@ def create_app(config_path: Path, output_root: Path, token: str = ""):
             raise HTTPException(404, "该段落里没有这个候选。")
         return record_feedback(folder, body.segment_id, body.candidate_id, rating=body.rating,
                                clear_rating=body.clear_rating, select=body.select)
+
+    @app.post("/api/jobs/{job_id}/segments/{segment_id}/rematch")
+    async def rematch(job_id: str, segment_id: int, body: Rematch):
+        try:
+            folder = state.job_folder(job_id)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc))
+        readiness = config_store.readiness(state.config_path)
+        if not readiness.get("ready"):
+            raise HTTPException(400, readiness.get("scoring_error") or "请先在设置里填好模型和素材源的 API Key。")
+        if job_id in state.rematching:
+            raise HTTPException(409, "这个任务正在二次匹配，请等当前这次完成。")
+        state.rematching.add(job_id)
+        try:
+            return await rematch_segment(folder, segment_id, state.service.settings, str(state.service.data_dir),
+                                         hint=body.hint, media_type=body.media_type or "")
+        except RematchError as exc:
+            raise HTTPException(400, str(exc))
+        except Exception as exc:
+            fail(exc)
+        finally:
+            state.rematching.discard(job_id)
 
     @app.get("/api/jobs/{job_id}/export/{kind}")
     async def export(job_id: str, kind: str):

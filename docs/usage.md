@@ -255,6 +255,7 @@ notes = "Preferred for cinematic b-roll"
 - `--top`：每段保留的候选总数，包含主选和备选，至少 3 条；例如 `--top 5` 在素材充足时返回 1 条主选和 4 条备选
 - `--aspect`：必填，素材画幅比例，会直接影响素材比例筛选
 - `--resolution`：素材最低分辨率要求，支持 `4K`、`1080`（默认）、`720`
+- `--media-type`：要的素材类型，`auto`（默认，按每段内容决定）、`video`（只要视频）或 `image`（只要图片）；只支持另一种类型的素材源会被跳过
 - `--style`：风格名，目前主要影响卡片风格
 - `--library-root`：本地素材库目录
 - `--library-meta`：本地素材 metadata 文件

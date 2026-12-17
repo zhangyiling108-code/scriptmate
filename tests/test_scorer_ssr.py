@@ -179,12 +179,14 @@ def test_video_candidates_are_judged_from_a_frame_grid(tmp_path, monkeypatch):
 def test_scoring_mode_resolution(tmp_path, monkeypatch):
     for name in ("EMBEDDING_MODEL_NAME", "EMBEDDING_MODEL_BASE_URL", "EMBEDDING_MODEL_API_KEY", "SCRIPTMATE_JUDGE_SCORING", "JUDGE_MODEL_PROVIDER"):
         monkeypatch.delenv(name, raising=False)
-    assert scoring_mode(Settings()) == "direct"
+    assert scoring_mode(Settings()) == "rubric"
     config = tmp_path / "config.toml"
     config.write_text('[embedding_model]\nmodel = "text-embedding-v4"\nbase_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"\n', encoding="utf-8")
     assert scoring_mode(Settings.from_file(str(config))) == "ssr"
     config.write_text(config.read_text(encoding="utf-8") + '\n[judge]\nscoring = "direct"\n', encoding="utf-8")
     assert scoring_mode(Settings.from_file(str(config))) == "direct"
+    config.write_text('[judge]\nscoring = "rubric"\n', encoding="utf-8")
+    assert scoring_mode(Settings.from_file(str(config))) == "rubric"
     config.write_text('[judge]\nscoring = "ssr"\n', encoding="utf-8")
     with pytest.raises(ValueError):
         scoring_mode(Settings.from_file(str(config)))
@@ -199,3 +201,24 @@ def test_dashscope_key_is_only_borrowed_for_dashscope_urls(tmp_path, monkeypatch
     assert Settings.from_file(str(config)).embedding_model.api_key == ""
     config.write_text('[embedding_model]\nmodel = "text-embedding-v4"\nbase_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"\n', encoding="utf-8")
     assert Settings.from_file(str(config)).embedding_model.api_key == "dashscope-test-key"
+
+
+def test_judge_is_told_when_a_candidate_needs_cropping(tmp_path, monkeypatch):
+    requests = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        requests.append(json.dumps(body["messages"][1]["content"], ensure_ascii=False))
+        identifier = "wide" if "wide" in requests[-1] else "tall"
+        return reply(verdict(identifier, "画面和文案对得上，可以直接用。"))
+
+    install(monkeypatch, handler)
+    scorer = SemanticScorer(model_settings(), FileCache(str(tmp_path)), ssr=FakeSSR())
+    wide = candidate("wide", media_type="video", width=1920, height=1080)
+    wide.quality_signals.update({"needs_crop": True, "crop_note": "原片 1920×1080，成片 9:16 需居中裁切"})
+    asyncio.run(scorer.score_candidates(Segment(id=1, text="小行星"), [wide, candidate("tall", media_type="video", width=1080, height=1920)]))
+
+    wide_request = next(text for text in requests if "wide" in text)
+    tall_request = next(text for text in requests if "tall" in text)
+    assert "framing=原片 1920×1080，成片 9:16 需居中裁切" in wide_request
+    assert "framing=" not in tall_request

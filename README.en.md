@@ -102,7 +102,7 @@ Key configuration sections:
 - `[prefilter_model]`: optional metadata prefilter. TypeSafe JEV ranks titles, descriptions and tags; the final visual score is independent. Use [config.typesafe.example.toml](config.typesafe.example.toml) with `TYPESAFE_API_KEY` and `DEEPSEEK_API_KEY`; [setup and limitations](docs/open-media.md#typesafe-jev).
 - `[judge]`: optional judge behavior; `vision = true` sends thumbnails to a vision-capable judge and usually uses more tokens
   - `require_visual_evidence=true` restricts automatic primary selection to observed images. With `ffmpeg` installed, videos are judged from frames sampled across their preview clip; otherwise only the cover is seen. Full clips still need manual review.
-  - `scoring = "auto" | "ssr" | "direct"`: SSR has the judge write a verdict first and maps it to a 1–5 rating distribution; it needs `[embedding_model]` (Alibaba Cloud Model Studio `text-embedding-v4` recommended). See the [configuration guide](docs/config.md).
+  - `scoring = "auto" | "rubric" | "ssr" | "direct"`: `auto` uses rubric scoring, where the judge writes a verdict and then states a 1–5 level distribution, needing only the judge model; with `[embedding_model]` configured (Alibaba Cloud Model Studio `text-embedding-v4` recommended) it uses SSR, which maps the verdict to a distribution by embedding similarity. See the [configuration guide](docs/config.md).
 - `[sources]`: enabled providers such as `pexels`, `pixabay`, `coverr`, and `nasa`
 - `[[sources.extra]]`: domestic, paid, or future libraries declared for routing and extension
 - `[library]`: optional local material library root and metadata file; can also be overridden with `--library-root` and `--library-meta`

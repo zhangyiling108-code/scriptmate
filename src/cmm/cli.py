@@ -412,6 +412,7 @@ def match(
     ),
     resolution: str = typer.Option("1080", "--resolution", help="Preferred minimum resolution tier: 4K, 1080, or 720."),
     style: str = typer.Option("clean", "--style", help="Output style hint used by generated cards or charts."),
+    media_type: str = typer.Option("auto", "--media-type", help="Material type to return: auto (follow each segment's plan), video, or image."),
     library_root: Optional[Path] = typer.Option(None, "--library-root", help="Optional local material library root."),
     library_meta: Optional[Path] = typer.Option(None, "--library-meta", help="Optional metadata file for the local material library."),
     download: bool = typer.Option(False, "--download", help="Download chosen and alternative assets to local files."),
@@ -429,6 +430,8 @@ def match(
 ):
     configure_logging(verbose)
     aspect = _validate_aspect(aspect)
+    if media_type not in {"auto", "video", "image"}:
+        raise typer.BadParameter("--media-type must be auto, video, or image.")
     source_text = _read_text(text, file)
     if not source_text.strip():
         raise typer.BadParameter("Provide script text or --file.")
@@ -449,6 +452,7 @@ def match(
                 top_results=max(top, 3),
                 output_dir=str(output_dir),
                 save_candidates=download,
+                media_type=media_type,
             ),
             settings=settings,
             data_dir=str(data_directory()),

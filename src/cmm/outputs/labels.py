@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from cmm.models import MaterialCandidate, SegmentMatch
+from cmm.rubric import DISTRIBUTION_RATING_SOURCES
 
 
 def source_label(candidate: Optional[MaterialCandidate]) -> str:
@@ -162,7 +163,7 @@ def use_status(item: SegmentMatch) -> str:
 
 def _score_tier(chosen: MaterialCandidate) -> str:
     # Distribution-scored candidates already carry a calibrated level.
-    if chosen.quality_signals.get("rating_source") == "ssr":
+    if chosen.quality_signals.get("rating_source") in DISTRIBUTION_RATING_SOURCES:
         return {"exact": "high", "approx": "medium"}.get(chosen.match_level, "low")
     if chosen.relevance_score >= 0.85:
         return "high"

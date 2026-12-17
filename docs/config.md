@@ -23,11 +23,12 @@ ScriptMate CLI reads `config.toml` from the project root, or a custom file passe
   - Vision judging sends candidate thumbnails to the model and can improve visual accuracy, but it usually consumes more tokens
   - `require_visual_evidence=true` permits only observed images to become automatic primaries; metadata and video covers remain for manual review
   - `prefilter_limit=12` bounds each prefilter shortlist, while retaining at least the requested candidate count
-  - `scoring = "auto" | "ssr" | "direct"` chooses how the final judge scores. `auto` (default) uses SSR when `[embedding_model]` is configured, otherwise direct scores. `ssr` without an embedding model is a configuration error.
+  - `scoring = "auto" | "rubric" | "ssr" | "direct"` chooses how the final judge scores. `auto` (default) uses SSR when `[embedding_model]` is configured, otherwise rubric scoring. `ssr` without an embedding model is a configuration error.
+  - Rubric scoring: the judge writes the same Chinese verdict (`fit_statement`) and then states a probability for each of the five levels, given their definitions. It yields the same distribution signals as SSR (`p_usable`, expected level, spread) with only the judge model; verbalized probabilities are less calibrated than SSR's similarity mapping. An unusable distribution is requested again, then fails unless judge fallback is allowed.
   - SSR (semantic-similarity rating, after [arXiv:2510.08338](https://arxiv.org/abs/2510.08338)): the judge writes a one-sentence Chinese verdict (`fit_statement`) before its own 1–5 rating; the verdict is embedded and compared with five sets of five reference sentences, giving a probability over levels 1–5. The candidate score is `(E − 1) / 4`; `p_usable = P(4) + P(5)` drives the primary gate.
   - `ssr_temperature = 1.0` sharpens (<1) or flattens (>1) the distribution; `ssr_epsilon = 0.0` keeps a small mass on the least similar level
   - `review_spread = 1.25`: candidates whose rating spread (standard deviation in levels) reaches this value are marked `needs_review`
-  - `independent`: omitted means one candidate per request under SSR and four per request for direct scores; `true` / `false` forces one / four
+  - `independent`: omitted means one candidate per request under SSR and four per request for rubric and direct scores; `true` / `false` forces one / four
   - `concurrency = 4` parallel judge requests
   - `video_frames = true`, `video_frame_count = 4`, `video_preview_max_mb = 25`: with `vision = true` and `ffmpeg` on PATH, videos are judged from frames sampled across their preview clip (provider preview, local file or `.mp4` link) and tiled into one image; failures fall back to the cover
   - `SCRIPTMATE_JUDGE_SCORING` overrides `scoring`
@@ -62,7 +63,7 @@ ScriptMate CLI reads `config.toml` from the project root, or a custom file passe
   - Thresholds and quality filters
   - Also controls raw provider search depth via `search_pool_size`
   - `target_aspect` records the default material aspect, while `match --aspect` and `search --aspect` require users to choose the actual run aspect
-  - `min_score` / `strong_score` gate direct scores. SSR-scored candidates are gated on `min_usable_probability = 0.5` (`infographic_usable_probability = 0.6` for infographic segments) instead.
+  - `min_score` / `strong_score` gate direct scores. SSR- and rubric-scored candidates are gated on `min_usable_probability = 0.5` (`infographic_usable_probability = 0.6` for infographic segments) instead.
 
 - `[generation]`
   - Chart fallback settings
@@ -93,6 +94,7 @@ ScriptMate CLI reads `config.toml` from the project root, or a custom file passe
 - `PREFILTER_MODEL_API_KEY` and `PREFILTER_MODEL_*` override the optional prefilter independently; its loader never borrows planner or final judge credentials.
 - `match` and `search` require `--aspect` so the material package does not mix incompatible ratios. Supported values: `9:16`, `16:9`, `4:3`, `3:4`, `1:1`.
 - `matching.search_pool_size` controls how many raw candidates each provider fetches before AI scoring and ranking. The shortlist can stay at 3 while the search pool is larger.
+- `matching.crop_candidate_limit` (default 6) keeps footage whose aspect ratio does not match the target, such as landscape clips for a 9:16 cut, as crop candidates: up to this many per segment, taken round-robin across sources, marked “需裁切” with a note telling the judge how much of the frame survives a centre crop. Crops whose short edge would fall below 540 px are still dropped. Set it to 0 to drop off-aspect footage entirely.
 - Use `[[sources.extra]]` to declare additional domestic or paid libraries you want to route or integrate later.
 - This is useful for:
   - domestic freemium libraries such as VJ师网/光厂 and 潮点视频

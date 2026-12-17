@@ -103,11 +103,15 @@ class SourcesSettings(BaseModel):
 class MatchingSettings(BaseModel):
     top_results: int = 3
     search_pool_size: int = 8
+    # Off-aspect footage (e.g. landscape for a 9:16 cut) kept per segment as crop candidates; 0 drops it.
+    crop_candidate_limit: int = Field(default=6, ge=0, le=50)
     min_score: float = 0.55
     strong_score: float = 0.70
     video_min_resolution: int = 1080
     target_aspect: str = "9:16"
     video_orientation: str = "vertical"
+    # "video" / "image" restricts every search and candidate to that media; "auto" follows the planner.
+    media_type: Literal["auto", "video", "image"] = "auto"
     search_concurrency: int = Field(default=4, ge=1, le=32)
     provider_concurrency: int = Field(default=2, ge=1, le=8)
     search_timeout_seconds: float = Field(default=90.0, gt=0)
@@ -170,8 +174,8 @@ class JudgeSettings(BaseModel):
     prefilter_limit: int = Field(default=12, ge=3, le=100)
     concurrency: int = Field(default=4, ge=1, le=16)
     cache_ttl_seconds: float = Field(default=604800.0, ge=0)
-    # auto: semantic-similarity rating when [embedding_model] is configured, else direct scores.
-    scoring: Literal["auto", "ssr", "direct"] = "auto"
+    # auto: semantic-similarity rating when [embedding_model] is configured, else rubric scoring.
+    scoring: Literal["auto", "rubric", "ssr", "direct"] = "auto"
     ssr_temperature: float = Field(default=1.0, gt=0, le=10)
     ssr_epsilon: float = Field(default=0.0, ge=0, le=1)
     # Rating spread (std. dev. in rubric levels) above which a candidate is flagged for manual review.
@@ -305,6 +309,7 @@ class Settings(BaseSettings):
                 },
             ),
         }
+        mapping["prefilter_model"] = _prefilter_with_judge_key(mapping["prefilter_model"], mapping["judge_model"])
         return cls(**mapping)
 
 
@@ -352,6 +357,24 @@ def _load_prefilter_model(payload):
     })
 
 
+def _prefilter_with_judge_key(prefilter, judge):
+    """A prefilter on the judge's own service reuses the judge's key when it has none of its own.
+
+    Only an explicit, identical provider and base_url count: a key never goes to another service.
+    """
+    if not prefilter or prefilter.get("api_key") or not judge.get("api_key"):
+        return prefilter
+    base_url = str(prefilter.get("base_url", "")).rstrip("/")
+    same_service = (
+        base_url
+        and base_url == str(judge.get("base_url", "")).rstrip("/")
+        and str(prefilter.get("provider", "")).lower() == str(judge.get("provider", "")).lower()
+    )
+    if not same_service:
+        return prefilter
+    return {**prefilter, "api_key": judge["api_key"]}
+
+
 def _load_embedding_model(payload):
     import os
 
@@ -372,7 +395,11 @@ def _load_embedding_model(payload):
 
 
 def scoring_mode(settings: "Settings") -> str:
-    """Resolve the final judge's scoring mode: typesafe, ssr or direct."""
+    """Resolve the final judge's scoring mode: typesafe, ssr, rubric or direct.
+
+    auto uses SSR when an embedding model is configured and rubric scoring otherwise,
+    so the default needs nothing beyond the judge model.
+    """
     if settings.judge_model.provider.lower() == "typesafe":
         return "typesafe"
     configured = settings.embedding_model is not None and settings.embedding_model.configured()
@@ -380,9 +407,9 @@ def scoring_mode(settings: "Settings") -> str:
         if not configured:
             raise ValueError("SSR scoring requires [embedding_model] with model and base_url.")
         return "ssr"
-    if settings.judge.scoring == "direct":
-        return "direct"
-    return "ssr" if configured else "direct"
+    if settings.judge.scoring in {"direct", "rubric"}:
+        return settings.judge.scoring
+    return "ssr" if configured else "rubric"
 
 
 def _merge_env_overrides(payload, env_map):

@@ -12,27 +12,30 @@ from cmm.analyzer import LLMAnalyzer
 from cmm.cache import FileCache
 from cmm.cards import ChartRenderer
 from cmm.config import Settings
+from cmm.story_context import with_story_context
 from cmm.fetcher import FallbackManager, StockSearchService
 from cmm.fetcher.downloader import download_file
 from cmm.library import LocalLibraryMatcher, default_index_path, scan_library
 from cmm.models import AnalysisResult, MatchInput, MatchResult, MatchSummary, MaterialCandidate, SearchResult, SegmentMatch
 from cmm.outputs import write_match_outputs
 from cmm.ranker import Ranker
+from cmm.rubric import DISTRIBUTION_RATING_SOURCES
 from cmm.scorer import SemanticScorer, build_scorer  # noqa: F401  (SemanticScorer kept for patching)
 
 
-async def analyze_script(text: str, settings: Settings, cache: FileCache, aspect: str = "9:16") -> AnalysisResult:
-    cache_key = _analysis_cache_key(text=text, aspect=aspect, settings=settings)
+async def analyze_script(text: str, settings: Settings, cache: FileCache, aspect: str = "9:16",
+                         media_type: str = "auto") -> AnalysisResult:
+    cache_key = _analysis_cache_key(text=text, aspect=aspect, settings=settings, media_type=media_type)
     cached = cache.load_json("analysis", cache_key)
     if cached is not None:
         cached_result = AnalysisResult(**cached)
         if not cached_result.overall_style.startswith("heuristic fallback"):
-            return cached_result
+            return with_story_context(cached_result)
     analyzer = LLMAnalyzer(settings.planner_model, allow_fallback=settings.downgrade.planner_fallback)
-    result = await analyzer.analyze(text, aspect)
+    result = await analyzer.analyze(text, aspect, media_type)
     if not result.overall_style.startswith("heuristic fallback"):
         cache.save_json("analysis", cache_key, result.model_dump())
-    return result
+    return with_story_context(result)
 
 
 async def search_single_query(
@@ -68,9 +71,11 @@ async def match_script(
     output_dir.mkdir(parents=True, exist_ok=True)
     cache_dir = settings.output.cache_dir or str(output_dir / "cache")
     cache = FileCache(cache_dir)
-    effective_matching = _matching_for_run(settings.matching, match_input.aspect, match_input.resolution)
+    effective_matching = _matching_for_run(
+        settings.matching, match_input.aspect, match_input.resolution, match_input.media_type,
+    )
 
-    analysis = await analyze_script(match_input.text, settings, cache, aspect=match_input.aspect)
+    analysis = await analyze_script(match_input.text, settings, cache, aspect=match_input.aspect, media_type=match_input.media_type)
     analysis_fallback_used = analysis.overall_style.startswith("heuristic fallback")
     if match_input.analysis_only:
         result = MatchResult(
@@ -212,7 +217,9 @@ async def match_script(
             segment_candidates.extend(scored_candidates[:requested_results])
             segment_notes[segment.id].append("已禁用文字卡生成；该段改为返回真实素材候选供人工选择。")
 
-        materials_by_segment[segment.id] = _without_text_cards(segment_candidates)
+        materials_by_segment[segment.id] = _matching_media_preference(
+            _without_text_cards(segment_candidates), effective_matching.media_type,
+        )
 
     matched = ranker.match(
         analysis.segments,
@@ -229,7 +236,16 @@ async def match_script(
                 segment_notes[item.segment.id].append("主选要求实际图片核验；仅元数据或视频封面评分的候选保留人工复核，不能证明完整片段动作。")
         chosen = acceptable_primary
         visible_candidates = _visible_candidates(item.candidates)
-        alternatives = [candidate for candidate in visible_candidates if chosen is None or candidate.id != chosen.id]
+        alternatives = [
+            candidate for candidate in visible_candidates
+            if (chosen is None or candidate.id != chosen.id) and worth_showing(candidate)
+        ]
+        if chosen is None and not alternatives and visible_candidates:
+            segment_notes[item.segment.id].append(
+                "找到的 {0} 个候选都被评分模型判定为明显不合适（可用概率低于 {1:.0%}），已隐藏；可以用二次匹配补充提示后再找。".format(
+                    len(visible_candidates), MIN_ALTERNATIVE_USABLE,
+                )
+            )
         alternatives = alternatives[:requested_results - 1 if chosen is not None else requested_results]
         if match_input.save_candidates:
             dest_dir = output_dir / "segments" / _segment_dir(item.segment.id)
@@ -289,7 +305,7 @@ async def match_script(
         output_dir=str(output_dir),
         downloads=downloads,
         errors=errors,
-        warnings=list(dict.fromkeys(warnings + stock_search.warnings)),
+        warnings=list(dict.fromkeys(warnings + stock_search.warnings + list(getattr(scorer, "warnings", [])))),
         cache_hits={},
     )
     write_match_outputs(result, str(output_dir))
@@ -378,7 +394,7 @@ VISUAL_EVIDENCE_SCOPES = {"image", "video_frames"}
 
 def _passes_score_gate(segment, candidate: MaterialCandidate, matching) -> bool:
     signals = candidate.quality_signals
-    if signals.get("rating_source") == "ssr" and signals.get("p_usable") is not None:
+    if signals.get("rating_source") in DISTRIBUTION_RATING_SOURCES and signals.get("p_usable") is not None:
         # Distribution-scored candidates are gated on the probability of a 4-5 rating.
         needed = matching.infographic_usable_probability if segment.scene_type == "infographic" else matching.min_usable_probability
         return float(signals["p_usable"]) >= needed
@@ -386,6 +402,16 @@ def _passes_score_gate(segment, candidate: MaterialCandidate, matching) -> bool:
     if segment.scene_type == "infographic":
         threshold = max(matching.strong_score, 0.82)
     return candidate.relevance_score >= threshold
+
+
+# Alternatives the judge thinks almost certainly unusable only clutter the review.
+MIN_ALTERNATIVE_USABLE = 0.2
+
+
+def worth_showing(candidate: MaterialCandidate) -> bool:
+    """False for distribution-scored candidates below MIN_ALTERNATIVE_USABLE; others always show."""
+    p_usable = candidate.quality_signals.get("p_usable")
+    return p_usable is None or float(p_usable) >= MIN_ALTERNATIVE_USABLE
 
 
 def _visible_candidates(candidates: List[MaterialCandidate]) -> List[MaterialCandidate]:
@@ -401,13 +427,28 @@ def _without_text_cards(candidates: List[MaterialCandidate]) -> List[MaterialCan
     return [candidate for candidate in candidates if candidate.source_type != "text_card"]
 
 
-def _matching_for_run(matching, aspect: str, resolution: str):
+def _matching_for_run(matching, aspect: str, resolution: str, media_type: str = "auto"):
     normalized_aspect = normalize_aspect(aspect)
     payload = matching.model_dump()
     payload["target_aspect"] = normalized_aspect
     payload["video_orientation"] = orientation_for_aspect(normalized_aspect)
     payload["video_min_resolution"] = _min_resolution_for_request(resolution, matching.video_min_resolution)
+    if media_type != "auto":
+        payload["media_type"] = media_type
     return type(matching)(**payload)
+
+
+# Cards are only produced when generated fallback is explicitly allowed; a media preference does not drop them.
+GENERATED_SOURCE_TYPES = frozenset({"data_card", "text_card"})
+
+
+def _matching_media_preference(candidates: List[MaterialCandidate], media_type: str) -> List[MaterialCandidate]:
+    if media_type not in {"video", "image"}:
+        return candidates
+    return [
+        candidate for candidate in candidates
+        if candidate.media_type == media_type or candidate.source_type in GENERATED_SOURCE_TYPES
+    ]
 
 
 def _orientation_for_aspect(aspect: str) -> str:
@@ -425,12 +466,15 @@ def _min_resolution_for_request(resolution: str, default: int) -> int:
     return default
 
 
-def _analysis_cache_key(text: str, aspect: str, settings: Settings) -> str:
+def _analysis_cache_key(text: str, aspect: str, settings: Settings, media_type: str = "auto") -> str:
     return json.dumps(
         {
-            "version": 2,
+            # 4: the planner's plan is authoritative (topic rules only in the heuristic fallback),
+            # and the media preference is part of the planner prompt.
+            "version": 4,
             "text": text,
             "aspect": aspect,
+            "media_type": media_type,
             "theme": settings.cards.theme,
             "provider": settings.planner_model.provider,
             "base_url": settings.planner_model.base_url.rstrip("/"),
