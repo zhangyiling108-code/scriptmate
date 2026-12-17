@@ -262,6 +262,8 @@ def _candidate_payload(candidate, primary=None, role="chosen"):
         "orientation": orientation_label(candidate),
         "quality_tier": quality_tier(candidate),
         "crop_risk": crop_risk(candidate),
+        "needs_crop": bool(candidate.quality_signals.get("needs_crop", False)),
+        "crop_note": candidate.quality_signals.get("crop_note", ""),
         "file": candidate.provider_meta.get("downloaded_path") or candidate.uri,
         "reason": candidate.reason,
         "chart_topic": candidate.provider_meta.get("chart_topic"),

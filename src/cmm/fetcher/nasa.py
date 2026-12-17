@@ -8,7 +8,11 @@ from cmm.config import MatchingSettings
 from cmm.fetcher.base import BaseStockProvider
 from cmm.models import MaterialCandidate, Segment
 from cmm.utils.http import build_async_client
-from cmm.utils.retry import with_retry
+from cmm.utils.retry import TRANSIENT_STATUSES, with_retry
+
+# The search endpoint never returns 404 for a valid request, but NASA's edge
+# occasionally does under load; treat it as transient there (not for /asset).
+SEARCH_RETRY_STATUSES = TRANSIENT_STATUSES | {404}
 
 
 class NasaImagesProvider(BaseStockProvider):
@@ -33,7 +37,7 @@ class NasaImagesProvider(BaseStockProvider):
                 response.raise_for_status()
                 return response.json()
 
-        payload = await with_retry(_request)
+        payload = await with_retry(_request, retry_statuses=SEARCH_RETRY_STATUSES)
         items = payload.get("collection", {}).get("items", [])
         results = []
         for item in items:

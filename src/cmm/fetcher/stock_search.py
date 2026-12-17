@@ -3,18 +3,21 @@
 import asyncio
 import json
 import re
+from collections import Counter
 from urllib.parse import urlsplit, urlunsplit
 import httpx
 from typing import Dict, Iterable, List
 
-from cmm.aspect import aspect_matches
+from cmm.aspect import MIN_CROPPED_SHORT_EDGE, crop_note, crop_to_aspect
 from cmm.cache import FileCache
 from cmm.config import MatchingSettings, SourcesSettings
 from cmm.fetcher.fallback import FallbackManager
 from cmm.fetcher.query_planner import (
     all_shot_queries,
     candidate_matches_avoid_terms,
+    contains_any_hint,
     provider_queries_for,
+    with_plain_variants,
     visual_caption_for_candidate,
 )
 from cmm.fetcher.registry import build_providers
@@ -31,25 +34,68 @@ class StockSearchService:
         self._limits_loop = None
         self._search_limit = None
         self._provider_limits = {}
-        self.warnings: List[str] = []
+        self._notices: List[str] = []
+        self._search_attempts: Counter = Counter()
+        self._search_failures: Dict[str, Counter] = {}
+
+    @property
+    def warnings(self) -> List[str]:
+        return list(self._notices) + [self._failure_warning(name) for name in self._search_failures]
+
+    def _add_notice(self, message: str) -> None:
+        if message not in self._notices:
+            self._notices.append(message)
+
+    def _failure_warning(self, provider: str) -> str:
+        reasons = self._search_failures[provider]
+        failed = sum(reasons.values())
+        total = max(self._search_attempts[provider], failed)
+        detail = ", ".join(reasons)
+        if failed >= total:
+            return "{0}: search failed ({1})".format(provider, detail)
+        # Partial failures: the provider still returned results for the other queries.
+        return "{0}: {1} of {2} searches failed ({3})".format(provider, failed, total, detail)
 
     async def search(self, segment: Segment) -> List[MaterialCandidate]:
         if segment.visual_type in {"skip", "data_card", "text_card"}:
             return []
+        preferred = self.matching.media_type
+        if preferred in {"video", "image"}:
+            segment = segment.model_copy(update={"visual_type": "stock_" + preferred})
+            if not any(preferred in self.providers[name].media_types for name in self.sources.enabled):
+                warning = "media_type=" + preferred + ": no enabled source supports it"
+                self._add_notice(warning)
         queries = self._segment_queries(segment)
         raw = await self._search_queries(queries, segment)
         deduped = self._dedupe(raw)
-        return self._apply_candidate_filters(deduped, segment)
+        filtered = self._apply_candidate_filters(deduped, segment)
+        if preferred in {"video", "image"}:
+            filtered = [candidate for candidate in filtered if candidate.media_type == preferred]
+        return self._limit_crop_candidates(filtered)
+
+    def _limit_crop_candidates(self, candidates: List[MaterialCandidate]) -> List[MaterialCandidate]:
+        """Keep every native-aspect candidate, plus a few crop candidates taken round-robin across sources."""
+        native = [candidate for candidate in candidates if not candidate.quality_signals.get("needs_crop")]
+        by_source: Dict[str, List[MaterialCandidate]] = {}
+        for candidate in candidates:
+            if candidate.quality_signals.get("needs_crop"):
+                by_source.setdefault(candidate.source_type, []).append(candidate)
+        crops: List[MaterialCandidate] = []
+        queues = list(by_source.values())
+        while queues and len(crops) < self.matching.crop_candidate_limit:
+            crops.extend(queue.pop(0) for queue in queues[: self.matching.crop_candidate_limit - len(crops)])
+            queues = [queue for queue in queues if queue]
+        return native + crops
 
     async def search_query(self, query: str, source: str = "all", top_k: int = 5, media_type: str = "video") -> SearchResult:
         if source != "all" and source not in self.providers:
             raise ValueError("Unknown source: " + source)
         if source != "all" and source not in self.sources.enabled:
-            self.warnings.append(source + ": source is disabled; add it to sources.enabled")
+            self._add_notice(source + ": source is disabled; add it to sources.enabled")
         if media_type not in {"image", "video"}:
             raise ValueError("media_type must be image or video")
         if source != "all" and media_type not in self.providers[source].media_types:
-            self.warnings.append(source + ": does not support " + media_type + " search")
+            self._add_notice(source + ": does not support " + media_type + " search")
         segment = Segment(id=1, text=query, visual_type="stock_" + media_type, search_queries=[query], keywords_en=[query])
         candidates = await self._search_queries([query], segment, source=source)
         return SearchResult(query=query, source=source, candidates=self._apply_quality_filters(self._dedupe(candidates))[:top_k], warnings=list(self.warnings))
@@ -77,7 +123,7 @@ class StockSearchService:
             if provider.supports_cjk:
                 base_queries = self._original_queries(segment) + base_queries
             provider_queries = self._normalize_queries(
-                provider_queries_for(segment, name) + base_queries, allow_cjk=provider.supports_cjk,
+                with_plain_variants(provider_queries_for(segment, name) + base_queries), allow_cjk=provider.supports_cjk,
             )
             for query in provider_queries:
                 tasks.append(self._guarded_search(name, query, segment))
@@ -92,6 +138,7 @@ class StockSearchService:
         return merged
 
     async def _guarded_search(self, provider, query, segment):
+        self._search_attempts[provider] += 1
         try:
             async with self._provider_limits[provider], self._search_limit:
                 return await asyncio.wait_for(
@@ -105,9 +152,7 @@ class StockSearchService:
             else:
                 reason = type(exc).__name__
             # Do not log exception URLs: query strings may contain provider credentials.
-            warning = provider + ": search failed (" + reason + ")"
-            if warning not in self.warnings:
-                self.warnings.append(warning)
+            self._search_failures.setdefault(provider, Counter())[reason] += 1
             return []
 
     @staticmethod
@@ -138,8 +183,7 @@ class StockSearchService:
         implementation = self.providers[provider]
         if hasattr(implementation, "api_key") and not implementation.api_key:
             warning = provider + ": API key is not configured"
-            if warning not in self.warnings:
-                self.warnings.append(warning)
+            self._add_notice(warning)
         result = await implementation.search(segment, query)
         if not result and hasattr(implementation, "api_key") and not implementation.api_key:
             return []
@@ -207,15 +251,15 @@ class StockSearchService:
             ]
         ).lower()
         queries: List[str] = []
-        if any(hint in blob for hint in ("新能源", "电动汽车", "electric vehicle", " ev ", "nev")):
+        if contains_any_hint(blob, ("新能源", "电动汽车", "electric vehicle", "ev", "nev")):
             queries.extend(["electric vehicle factory assembly line", "electric car charging station"])
-        if any(hint in blob for hint in ("出口", "export", "全球", "global")):
+        if contains_any_hint(blob, ("出口", "export", "全球", "global")):
             queries.extend(["vehicle export port", "global logistics network"])
-        if any(hint in blob for hint in ("港口", "装船", "port", "ship")):
+        if contains_any_hint(blob, ("港口", "装船", "port", "ship")):
             queries.extend(["cars at shipping port", "container port logistics"])
-        if any(hint in blob for hint in ("工厂", "生产", "factory", "production")):
+        if contains_any_hint(blob, ("工厂", "生产", "factory", "production")):
             queries.extend(["automobile factory production line", "factory assembly line"])
-        if any(hint in blob for hint in ("产业", "能力", "supply chain", "industrial")):
+        if contains_any_hint(blob, ("产业", "能力", "supply chain", "industrial")):
             queries.extend(["industrial supply chain", "advanced manufacturing technology"])
         if not queries:
             queries.append("documentary footage")
@@ -241,8 +285,8 @@ class StockSearchService:
                     if geo not in lowered:
                         geo_expansions.append("{0} {1}".format(geo, normalized))
                         geo_expansions.append("{0} {1}".format(normalized, geo))
-            if "china" in geo_modifiers and any(
-                hint in text for hint in ("高铁", "rail", "train", "bridge", "基建", "infrastructure", "highway", "expressway", "5g")
+            if "china" in geo_modifiers and contains_any_hint(
+                text, ("高铁", "rail", "train", "bridge", "基建", "infrastructure", "highway", "expressway", "5g")
             ):
                 geo_expansions.extend(
                     [
@@ -265,7 +309,7 @@ class StockSearchService:
         ]
         lowered = text.lower()
         for label, hints in geo_map:
-            if any(hint.lower() in lowered for hint in hints):
+            if contains_any_hint(lowered, hints):
                 modifiers.append(label)
         deduped: List[str] = []
         seen = set()
@@ -300,20 +344,24 @@ class StockSearchService:
                 self.matching.video_min_resolution,
             ):
                 continue
-            if candidate.media_type in {"video", "image"} and not _orientation_matches(
-                candidate.width or 0,
-                candidate.height or 0,
-                self.matching.video_orientation,
-            ):
-                continue
-            if candidate.media_type in {"video", "image"} and not aspect_matches(
-                candidate.width or 0,
-                candidate.height or 0,
-                self.matching.target_aspect,
-            ):
+            if candidate.media_type in {"video", "image"} and not self._mark_crop(candidate):
                 continue
             filtered.append(candidate)
         return filtered
+
+    def _mark_crop(self, candidate: MaterialCandidate) -> bool:
+        """Keep off-aspect footage as a crop candidate; False when the crop would be too small."""
+        width, height = candidate.width or 0, candidate.height or 0
+        note = crop_note(width, height, self.matching.target_aspect)
+        if not note:
+            return True
+        if self.matching.crop_candidate_limit <= 0:
+            return False
+        if min(crop_to_aspect(width, height, self.matching.target_aspect)) < MIN_CROPPED_SHORT_EDGE:
+            return False
+        candidate.quality_signals["needs_crop"] = True
+        candidate.quality_signals["crop_note"] = note
+        return True
 
     def _apply_candidate_filters(self, candidates: List[MaterialCandidate], segment: Segment) -> List[MaterialCandidate]:
         filtered: List[MaterialCandidate] = []
@@ -339,18 +387,6 @@ class StockSearchService:
                 continue
             filtered.append(candidate)
         return filtered
-
-
-def _orientation_matches(width: int, height: int, orientation: str) -> bool:
-    if width <= 0 or height <= 0:
-        return True
-    if orientation == "vertical":
-        return height >= width
-    if orientation == "horizontal":
-        return width >= height
-    if orientation == "square":
-        return abs(width - height) / max(width, height) <= 0.2
-    return True
 
 
 def _meets_min_resolution(width: int, height: int, minimum: int) -> bool:

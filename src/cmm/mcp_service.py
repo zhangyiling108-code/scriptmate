@@ -19,6 +19,8 @@ from cmm.models import MatchInput, model_dump_compat
 from cmm.paths import data_directory
 from cmm.pipeline import analyze_script, match_script, search_single_query
 
+MEDIA_PREFERENCES = frozenset({"auto", "video", "image"})
+
 
 class ScriptMateService:
     def __init__(self, settings: Settings, output_root: Path, config_path: Optional[Path] = None):
@@ -94,9 +96,11 @@ class ScriptMateService:
     def start_match(self, text: str, aspect: str, top: int = 3, resolution: str = "1080",
                     download: bool = False, allow_planner_fallback: bool = False,
                     allow_judge_fallback: bool = False, allow_search_fallback: bool = False,
-                    allow_generated_fallback: bool = False) -> dict:
+                    allow_generated_fallback: bool = False, media_type: str = "auto") -> dict:
         text = self._text(text)
         aspect = self._options(aspect, resolution, top)
+        if media_type not in MEDIA_PREFERENCES:
+            raise ValueError("media_type must be auto, video, or image.")
         if any(not task.done() for task in self.tasks.values()):
             raise ValueError("A match is already running. Wait for it or cancel_match before starting another.")
         loop = asyncio.get_running_loop()
@@ -112,7 +116,8 @@ class ScriptMateService:
                   "output_dir": str(folder), "completed_segments": 0, "total_segments": None}
         self._save(record)
         match_input = MatchInput(text=text, aspect=aspect, resolution=resolution,
-                                top_results=max(3, top), output_dir=str(folder), save_candidates=download)
+                                top_results=max(3, top), output_dir=str(folder), save_candidates=download,
+                                 media_type=media_type)
         self.tasks[job_id] = loop.create_task(self._run_match(record, match_input, settings))
         return dict(record)
 

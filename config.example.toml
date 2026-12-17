@@ -97,6 +97,8 @@ notes = "Example paid source for enterprise footage workflows."
 [matching]
 top_results = 3
 search_pool_size = 8
+# 比例不符的素材（如竖屏成片里的横屏）每段最多保留几条，标记“需裁切”交给评分模型判断；0 = 直接丢弃
+crop_candidate_limit = 6
 min_score = 0.55
 strong_score = 0.70
 video_min_resolution = 1080
@@ -135,7 +137,8 @@ base_url = "http://127.0.0.1:8765"
 vision = false
 concurrency = 4
 cache_ttl_seconds = 604800
-# "auto" uses SSR (semantic-similarity rating) when [embedding_model] below is filled in, else direct scores.
+# "auto" uses SSR (semantic-similarity rating) when [embedding_model] below is filled in, else rubric scoring
+# (the judge states a 1-5 distribution itself; no extra key). Also: "rubric", "ssr", "direct".
 scoring = "auto"
 # With vision = true and ffmpeg installed, videos are judged from frames sampled across their preview clip.
 video_frames = true

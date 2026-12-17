@@ -59,10 +59,12 @@ def create_server(service: ScriptMateService):
     async def match_script(text: str, aspect: Aspect, top: int = 3, resolution: Resolution = "1080",
                            download: bool = False, allow_planner_fallback: bool = False,
                            allow_judge_fallback: bool = False, allow_search_fallback: bool = False,
-                           allow_generated_fallback: bool = False) -> dict[str, Any]:
-        """Start a full material package job and immediately return job_id. One match runs at a time; script max 20000 characters, top 1–20 (minimum effective 3). Calls configured planner/judge and sources, consuming quota. Links first; downloads and fallbacks require explicit opt-in. Poll get_result, do not resubmit to check status."""
+                           allow_generated_fallback: bool = False,
+                           media_type: Literal["auto", "video", "image"] = "auto") -> dict[str, Any]:
+        """Start a full material package job and immediately return job_id. media_type video/image returns only that media; auto lets each segment's plan decide. One match runs at a time; script max 20000 characters, top 1–20 (minimum effective 3). Calls configured planner/judge and sources, consuming quota. Links first; downloads and fallbacks require explicit opt-in. Poll get_result, do not resubmit to check status."""
         return service.start_match(text, aspect, top, resolution, download, allow_planner_fallback,
-                                   allow_judge_fallback, allow_search_fallback, allow_generated_fallback)
+                                   allow_judge_fallback, allow_search_fallback, allow_generated_fallback,
+                                   media_type)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def get_result(job_id: str, offset: int = 0, limit: int = 0, wait_seconds: float = 0) -> dict[str, Any]:

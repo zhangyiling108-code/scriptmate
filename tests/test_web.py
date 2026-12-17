@@ -169,6 +169,25 @@ def test_start_job_passes_options_to_service(client, monkeypatch):
     assert client.post("/api/jobs", json={"text": "x", "top": 99}).status_code == 422
 
 
+def test_start_job_passes_media_type(client, monkeypatch):
+    client.put("/api/settings", json=form())
+    calls = []
+    service = client.app.state.web.service
+    folder = service.output_root / JOB_ID
+
+    def fake_start(*args):
+        calls.append(args)
+        folder.mkdir(parents=True)
+        return {"job_id": JOB_ID, "status": "running", "created_at": "2026-01-01T00:00:00+00:00", "output_dir": str(folder)}
+
+    monkeypatch.setattr(service, "start_match", fake_start)
+    response = client.post("/api/jobs", json={"text": "上海港装船。", "aspect": "9:16", "media_type": "image"})
+    assert response.status_code == 200
+    assert calls[0][-1] == "image"
+    assert json.loads((folder / "input.json").read_text(encoding="utf-8"))["media_type"] == "image"
+    assert client.post("/api/jobs", json={"text": "x", "media_type": "gif"}).status_code == 422
+
+
 def write_job(root, library_file):
     folder = root / JOB_ID
     folder.mkdir(parents=True)
@@ -229,3 +248,8 @@ def test_token_protects_api_but_not_page(tmp_path):
         assert test_client.get("/api/state", headers={"X-ScriptMate-Token": "wrong"}).status_code == 401
         assert test_client.get("/api/state", headers={"X-ScriptMate-Token": "secret-token"}).status_code == 200
         assert test_client.get("/api/state?token=secret-token").status_code == 200
+
+
+def test_index_versions_static_assets(client):
+    html = client.get("/").text
+    assert '/static/app.js?v=' in html and '/static/app.css?v=' in html

@@ -102,7 +102,7 @@ city/shanghai.mp4,上海城市天际线,中国城市经济与现代化镜头,chi
 - `[prefilter_model]`：可选的文本预筛模型。TypeSafe JEV 只按标题、描述和标签排序，最终画面分由视觉模型给出；使用 [config.typesafe.example.toml](config.typesafe.example.toml)，参见[接入说明与限制](docs/open-media.md#typesafe-jev)。
 - `[judge]`：可选评分行为；`vision = true` 会把缩略图发给支持视觉的 judge 模型，通常会消耗更多 token
   - `require_visual_evidence=true`：仅实际读取图片的候选可自动选为主选。安装 `ffmpeg` 后视频按预览片段抽帧核对，否则只看封面；完整片段保留人工复核。
-  - `scoring = "auto" | "ssr" | "direct"`：SSR 让评审先写结论再映射成 1–5 档分布，需要 `[embedding_model]`（推荐阿里云百炼 `text-embedding-v4`），见[配置说明](docs/config.md)。
+  - `scoring = "auto" | "rubric" | "ssr" | "direct"`：默认“自动”用量表评分，评审先写结论、再给出 1–5 档的概率，只需要评分模型；配置了 `[embedding_model]`（推荐阿里云百炼 `text-embedding-v4`）时改用 SSR，用向量相似度换算分布，见[配置说明](docs/config.md)。
 - `[sources]`：当前内置自动搜索源，例如 `pexels`、`pixabay`、`coverr`、`nasa`
 - `[[sources.extra]]`：用于声明国内素材库、付费素材库或未来扩展源
 - `[library]`：可配置本地素材库根目录和 metadata 文件；也可通过 `--library-root`、`--library-meta` 临时覆盖

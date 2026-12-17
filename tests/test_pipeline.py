@@ -68,7 +68,7 @@ def test_analysis_fallback_does_not_poison_later_model_results(tmp_path, monkeyp
     cache = FileCache(str(tmp_path))
     calls = []
 
-    async def fake_analysis(self, text, aspect):
+    async def fake_analysis(self, text, aspect, media_type="auto"):
         calls.append(self.allow_fallback)
         if len(calls) == 1:
             return AnalysisResult(segments=[], overall_style="heuristic fallback local")
@@ -498,7 +498,7 @@ def test_infographic_segment_does_not_auto_generate_when_generated_fallback_is_d
               "id": 1,
               "text": "植物会影响身体代谢",
               "segment_role": "explanation",
-              "visual_type": "stock_image",
+              "visual_type": "data_card",
               "scene_type": "infographic",
               "search_queries": ["plants metabolism"],
               "search_query_layers": {"l1": ["plants metabolism"], "l2": [], "l3": [], "l4": []},
@@ -646,3 +646,25 @@ def test_infographic_segment_generates_card_when_generated_fallback_is_enabled(t
     assert manifest["segments"][0]["use_status"] == "prefer_explainer"
     assert manifest["segments"][0]["review_priority"] == "low"
     assert manifest["segments"][0]["chosen"]["source_label"] == "generated.data_card.health.process"
+
+
+def test_matching_for_run_applies_media_preference_only_when_set():
+    from cmm.config import Settings
+
+    settings = Settings()
+    assert _matching_for_run(settings.matching, "9:16", "1080").media_type == "auto"
+    assert _matching_for_run(settings.matching, "9:16", "1080", "image").media_type == "image"
+
+
+def test_media_preference_filter_keeps_generated_cards():
+    from cmm.models import MaterialCandidate
+    from cmm.pipeline import _matching_media_preference
+
+    candidates = [
+        MaterialCandidate(id="v", source_type="pexels", media_type="video", uri="https://example.com/v.mp4"),
+        MaterialCandidate(id="i", source_type="local", media_type="image", uri="/tmp/i.jpg"),
+        MaterialCandidate(id="card", source_type="data_card", media_type="image", uri="/tmp/card.png"),
+    ]
+    assert [item.id for item in _matching_media_preference(candidates, "auto")] == ["v", "i", "card"]
+    assert [item.id for item in _matching_media_preference(candidates, "video")] == ["v", "card"]
+    assert [item.id for item in _matching_media_preference(candidates, "image")] == ["i", "card"]

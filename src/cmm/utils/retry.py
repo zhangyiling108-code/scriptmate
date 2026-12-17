@@ -3,16 +3,18 @@ from __future__ import annotations
 import asyncio
 import random
 import httpx
-from typing import Awaitable, Callable, TypeVar
+from typing import Awaitable, Callable, Iterable, TypeVar
 
 
 T = TypeVar("T")
+TRANSIENT_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 
 
 async def with_retry(
     func: Callable[[], Awaitable[T]],
     retries: int = 2,
     delay: float = 0.2,
+    retry_statuses: Iterable[int] = TRANSIENT_STATUSES,
 ) -> T:
     last_error = None
     for attempt in range(retries + 1):
@@ -20,7 +22,7 @@ async def with_retry(
             return await func()
         except Exception as exc:  # pragma: no cover - simple shared helper
             last_error = exc
-            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in {408, 429, 500, 502, 503, 504}:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in retry_statuses:
                 raise
             if attempt >= retries:
                 raise

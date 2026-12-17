@@ -10,6 +10,8 @@ SegmentRole = Literal["hook", "claim", "explanation", "example", "data_point", "
 VisualType = Literal["stock_video", "stock_image", "data_card", "text_card", "skip"]
 SceneType = Literal["talking_head", "b_roll", "infographic", "text_card"]
 MediaType = Literal["video", "image"]
+# What the user wants returned: "auto" lets each segment's visual plan decide.
+MediaPreference = Literal["auto", "video", "image"]
 MatchLevel = Literal["exact", "approx", "generic"]
 SourceType = str
 
@@ -40,6 +42,8 @@ class Segment(BaseModel):
     keywords_en: List[str] = Field(default_factory=list)
     card_text: str = ""
     visual_brief: str = ""
+    # Film style and neighbouring segments, filled after planning, for the judge.
+    story_context: str = ""
 
 
 class AnalysisResult(BaseModel):
@@ -138,6 +142,7 @@ class MatchInput(BaseModel):
     output_dir: str
     save_candidates: bool = True
     analysis_only: bool = False
+    media_type: MediaPreference = "auto"
 
 
 class MatchResult(BaseModel):

@@ -100,6 +100,14 @@ textarea { min-height: 260px; resize: vertical; line-height: 1.7; }
 .radio-cards strong { font-size: 14px; }
 .radio-cards .shape { display: inline-block; border: 2px solid currentColor; border-radius: 3px; margin-bottom: 4px; color: var(--text-secondary); }
 details summary { cursor: pointer; color: var(--text-secondary); margin: 6px 0; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+.rematch { margin-top: 12px; }
+.rematch-form { margin-top: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.rematch-form .field { margin-bottom: 8px; }
+.rematch-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+fieldset.plain:disabled { opacity: .5; }
+.subcard { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-top: 12px; }
+.subcard h3 { font-size: 15px; margin: 0; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 8px;

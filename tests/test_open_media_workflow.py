@@ -151,6 +151,36 @@ def test_provider_failure_is_visible_and_credentials_are_redacted(tmp_path):
     assert "secret" not in json.dumps(result.model_dump())
 
 
+
+def test_partial_provider_failure_reports_how_many_searches_failed(tmp_path):
+    search = service(tmp_path, ["commons"])
+    async def fake(provider, query, segment):
+        if query == "city2":
+            request = httpx.Request("GET", "https://example.org")
+            raise httpx.HTTPStatusError("gone", request=request, response=httpx.Response(404, request=request))
+        return [image_candidate(query)]
+    search._cached_provider_search = fake
+    candidates = asyncio.run(search._search_queries(["city" + str(i) for i in range(4)], Segment(id=1, text="city", visual_type="stock_image")))
+    assert len(candidates) == 3
+    assert search.warnings == ["commons: 1 of 4 searches failed (HTTP 404)"]
+
+
+def test_nasa_search_retries_a_transient_404(monkeypatch):
+    from cmm.fetcher.nasa import NasaImagesProvider
+    async def no_wait(delay):
+        return None
+    monkeypatch.setattr("cmm.utils.retry.asyncio.sleep", no_wait)
+    calls = []
+    def handler(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            return httpx.Response(404, request=request)
+        return httpx.Response(200, json={"collection": {"items": []}}, request=request)
+    mock_client(monkeypatch, "cmm.fetcher.nasa", handler)
+    provider = NasaImagesProvider(MatchingSettings())
+    assert asyncio.run(provider.search(Segment(id=1, text="moon", visual_type="stock_image"), "moon")) == []
+    assert calls == ["/search", "/search"]
+
 def test_search_has_global_and_provider_concurrency_limits(tmp_path):
     search = service(tmp_path, ["commons"], search_concurrency=3, provider_concurrency=2)
     active = peak = 0
@@ -403,7 +433,8 @@ def test_full_match_uses_open_media_and_emits_licensed_package(tmp_path, monkeyp
                 text = " ".join(part.get("text", "") for part in payload["messages"][1]["content"])
                 identifiers = re.findall(r"Candidate \d+: id=([^,]+),", text)
                 assert identifiers
-                content = json.dumps({"scores": [{"id": identifier, "score": 0.9, "reason": "City architecture"} for identifier in identifiers]})
+                # Default scoring without an embedding model is rubric: verdict plus a 5-level distribution.
+                content = json.dumps({"scores": [{"id": identifier, "fit_statement": "上海城市建筑画面清楚，可以直接用。", "distribution": [0, 0, 0.05, 0.35, 0.6]} for identifier in identifiers]})
             return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
         assert request.url.path == "/w/api.php"
         pages = {}
@@ -422,6 +453,7 @@ def test_full_match_uses_open_media_and_emits_licensed_package(tmp_path, monkeyp
     settings = Settings(sources=SourcesSettings(enabled=["commons"]), planner_model=ModelSettings(model="planner", api_key="test", base_url="https://model.example.org/v1"), judge_model=ModelSettings(model="judge", api_key="test", base_url="https://model.example.org/v1"))
     result = asyncio.run(match_script(MatchInput(text="上海城市建筑", aspect="9:16", output_dir=str(tmp_path), save_candidates=False), settings, str(Path(__file__).resolve().parents[1] / "data")))
     assert result.segments[0].chosen.source_type == "commons"
+    assert result.segments[0].chosen.quality_signals["rating_source"] == "rubric"
     assert len(result.segments[0].alternatives) == 2
     assert result.segments[0].chosen.attribution_required
     assert not result.warnings
